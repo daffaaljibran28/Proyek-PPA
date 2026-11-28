@@ -44,6 +44,10 @@ Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function 
         ->group(function () {
             Route::get('/dashboard', [PetugasApiController::class, 'dashboard']);
             Route::get('/laporan', [PetugasApiController::class, 'reports']);
+            Route::get('/notifikasi/unread-count', [PetugasApiController::class, 'unreadNotificationCount']);
+            Route::get('/notifikasi', [PetugasApiController::class, 'notifications']);
+            Route::patch('/notifikasi/{notificationId}/read', [PetugasApiController::class, 'markNotificationAsRead'])
+                ->whereUuid('notificationId');
             Route::get('/laporan/{id}', [PetugasApiController::class, 'showReport'])->whereNumber('id');
             Route::get('/laporan/{id}/bukti/{index}', [PetugasApiController::class, 'evidence'])
                 ->whereNumber('id')

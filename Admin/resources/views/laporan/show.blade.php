@@ -166,8 +166,65 @@
                         Petugas:
                         <strong>{{ $laporan->petugas?->name ?? '-' }}</strong>
                     </p>
+                    <p class="mt-1 text-sm leading-6 text-gray-600">
+                        ID Card:
+                        <strong>{{ filled(trim((string) $laporan->petugas?->no_id_card)) ? $laporan->petugas->no_id_card : '-' }}</strong>
+                    </p>
+                    @php
+                        $petugasPengganti = $petugasAktif->reject(
+                            fn ($petugas) => (int) $petugas->id === (int) $laporan->assigned_petugas_id
+                        );
+                    @endphp
+                    @if (in_array($laporan->status_penanganan, ['Sedang Diproses', 'Diproses'], true)
+                        && $laporan->assigned_petugas_id !== null
+                        && $petugasPengganti->isNotEmpty())
+                        <form
+                            action="{{ route('laporan.transfer-petugas', $laporan->id_laporan) }}"
+                            method="POST"
+                            onsubmit="return confirm('Anda akan mengalihkan penugasan kepada Petugas yang dipilih. Lanjutkan?')"
+                            class="mt-4 space-y-3 border-t border-gray-100 pt-4"
+                        >
+                            @csrf
+                            <h4 class="text-sm font-bold text-rose-600">Alihkan Penugasan</h4>
+                            <div>
+                                <label for="transfer_assigned_petugas_id" class="mb-1 block text-xs font-bold text-gray-700">Petugas pengganti</label>
+                                <select
+                                    id="transfer_assigned_petugas_id"
+                                    name="assigned_petugas_id"
+                                    required
+                                    class="w-full rounded-xl border-gray-200 p-3 text-xs focus:border-rose-500 focus:ring-rose-500"
+                                >
+                                    <option value="">Pilih Petugas aktif</option>
+                                    @foreach ($petugasPengganti as $petugasPenggantiItem)
+                                        <option value="{{ $petugasPenggantiItem->id }}" @selected((string) old('assigned_petugas_id') === (string) $petugasPenggantiItem->id)>
+                                            {{ $petugasPenggantiItem->name }} - ID Card: {{ filled(trim((string) $petugasPenggantiItem->no_id_card)) ? $petugasPenggantiItem->no_id_card : '-' }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                                @error('assigned_petugas_id')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror
+                            </div>
+                            <button type="submit" class="w-full rounded-xl bg-rose-500 py-2.5 text-xs font-bold text-white shadow-md shadow-rose-200 hover:bg-rose-600">Alihkan Penugasan</button>
+                        </form>
+                    @endif
                     <p class="mt-3 text-xs text-gray-500">Perubahan status menjadi Diproses atau Selesai dilakukan oleh Petugas.</p>
                 @endif
+            </div>
+
+            <div class="space-y-4 rounded-2xl border border-rose-100 bg-white p-6 shadow-sm">
+                <section aria-labelledby="catatan-admin-heading" class="rounded-xl border border-gray-100 bg-gray-50 p-4">
+                    <h4 id="catatan-admin-heading" class="text-xs font-bold text-gray-700">Catatan internal Admin</h4>
+                    <p class="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-gray-600">{{ filled(trim((string) $laporan->catatan_admin)) ? $laporan->catatan_admin : 'Belum ada catatan.' }}</p>
+                </section>
+
+                <section aria-labelledby="catatan-petugas-heading" class="rounded-xl border border-gray-100 bg-gray-50 p-4">
+                    <h4 id="catatan-petugas-heading" class="text-xs font-bold text-gray-700">Catatan internal Petugas</h4>
+                    <p class="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-gray-600">{{ filled(trim((string) $laporan->catatan_petugas)) ? $laporan->catatan_petugas : 'Belum ada catatan.' }}</p>
+                </section>
+
+                <section aria-labelledby="pesan-pelapor-heading" class="rounded-xl border border-gray-100 bg-gray-50 p-4">
+                    <h4 id="pesan-pelapor-heading" class="text-xs font-bold text-gray-700">Pesan untuk Pelapor</h4>
+                    <p class="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-gray-600">{{ filled(trim((string) $laporan->pesan_pelapor)) ? $laporan->pesan_pelapor : 'Belum ada pesan untuk Pelapor.' }}</p>
+                </section>
             </div>
         </div>
     </div>

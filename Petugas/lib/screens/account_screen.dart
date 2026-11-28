@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' show ClientException;
 
@@ -8,16 +9,24 @@ import '../models/petugas_user.dart';
 import '../petugas_api.dart';
 import '../petugas_session.dart';
 import 'login_screen.dart';
+import 'notifications_screen.dart';
+import 'report_detail_screen.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({
     super.key,
     required this.user,
+    required this.unreadCountListenable,
+    required this.onRefreshUnreadCount,
+    this.onDashboardDataChanged,
     required this.onDashboard,
     required this.onReports,
   });
 
   final PetugasUser user;
+  final ValueListenable<int?> unreadCountListenable;
+  final Future<void> Function() onRefreshUnreadCount;
+  final VoidCallback? onDashboardDataChanged;
   final VoidCallback onDashboard;
   final VoidCallback onReports;
 
@@ -136,7 +145,38 @@ class _AccountScreenState extends State<AccountScreen> {
         body: SafeArea(
           child: Column(
             children: [
-              const _AccountHeader(),
+              _AccountHeader(
+                unreadCountListenable: widget.unreadCountListenable,
+                onNotifications: () {
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => NotificationsScreen(
+                        user: widget.user,
+                        onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                        onOpenReport: (reportId) async {
+                          await Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              settings: const RouteSettings(
+                                name: '/petugas/laporan/detail',
+                              ),
+                              builder: (_) => ReportDetailScreen(
+                                user: widget.user,
+                                reportId: reportId,
+                                unreadCountListenable:
+                                    widget.unreadCountListenable,
+                                onRefreshUnreadCount:
+                                    widget.onRefreshUnreadCount,
+                                onDashboardDataChanged:
+                                    widget.onDashboardDataChanged,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  );
+                },
+              ),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 26, 20, 28),
@@ -245,7 +285,13 @@ class _AccountScreenState extends State<AccountScreen> {
 }
 
 class _AccountHeader extends StatelessWidget {
-  const _AccountHeader();
+  const _AccountHeader({
+    required this.unreadCountListenable,
+    required this.onNotifications,
+  });
+
+  final ValueListenable<int?> unreadCountListenable;
+  final VoidCallback onNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -296,13 +342,108 @@ class _AccountHeader extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(
-            Icons.account_circle_outlined,
-            color: Colors.white,
-            size: 30,
+          UnreadCountBell(
+            unreadCountListenable: unreadCountListenable,
+            onPressed: onNotifications,
           ),
         ],
       ),
+    );
+  }
+}
+
+class UnreadCountBell extends StatelessWidget {
+  const UnreadCountBell({
+    super.key,
+    required this.unreadCountListenable,
+    required this.onPressed,
+  });
+
+  final ValueListenable<int?> unreadCountListenable;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int?>(
+      valueListenable: unreadCountListenable,
+      builder: (context, unreadCount, _) {
+        return SizedBox(
+          width: 40,
+          height: 40,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Center(
+                child: IconButton(
+                  onPressed: onPressed,
+                  tooltip: unreadCount == null
+                      ? 'Notifikasi; jumlah belum dapat dimuat'
+                      : 'Notifikasi',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 40,
+                  ),
+                  icon: const Icon(
+                    Icons.notifications_none,
+                    color: Colors.white,
+                    size: 30,
+                  ),
+                ),
+              ),
+              if (unreadCount == null)
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: AppTheme.badgeYellowText,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      '!',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                )
+              else if (unreadCount > 0)
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minWidth: 18,
+                      minHeight: 18,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD71950),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      unreadCount > 99 ? '99+' : '$unreadCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

@@ -91,6 +91,9 @@ Route::middleware(['auth', EnsureAdmin::class])->group(function () {
     Route::patch('/laporan/{id}/petugas', [LaporanController::class, 'assignPetugas'])
         ->whereNumber('id')
         ->name('laporan.assign-petugas');
+    Route::post('/laporan/{id}/pengalihan-petugas', [LaporanController::class, 'transferPetugas'])
+        ->whereNumber('id')
+        ->name('laporan.transfer-petugas');
 
     // Manajemen Informasi & Edukasi oleh Admin
     Route::get('/admin/informasi', [AdminInformasiController::class, 'index'])->name('admin.informasi.index');

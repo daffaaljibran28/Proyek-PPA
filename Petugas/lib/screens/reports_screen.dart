@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' show ClientException;
 
@@ -10,13 +11,23 @@ import '../models/petugas_user.dart';
 import '../petugas_api.dart';
 import '../petugas_session.dart';
 import 'account_screen.dart';
+import 'notifications_screen.dart';
 import 'report_detail_screen.dart';
 import 'login_screen.dart';
 
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key, required this.user});
+  const ReportsScreen({
+    super.key,
+    required this.user,
+    required this.unreadCountListenable,
+    required this.onRefreshUnreadCount,
+    this.onDashboardDataChanged,
+  });
 
   final PetugasUser user;
+  final ValueListenable<int?> unreadCountListenable;
+  final Future<void> Function() onRefreshUnreadCount;
+  final VoidCallback? onDashboardDataChanged;
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
@@ -186,7 +197,37 @@ class _ReportsScreenState extends State<ReportsScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const _ReportsHeader(),
+            _ReportsHeader(
+              unreadCountListenable: widget.unreadCountListenable,
+              onNotifications: () {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NotificationsScreen(
+                      user: widget.user,
+                      onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                      onOpenReport: (reportId) async {
+                        await Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            settings: const RouteSettings(
+                              name: '/petugas/laporan/detail',
+                            ),
+                            builder: (_) => ReportDetailScreen(
+                              user: widget.user,
+                              reportId: reportId,
+                              unreadCountListenable:
+                                  widget.unreadCountListenable,
+                              onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                              onDashboardDataChanged:
+                                  widget.onDashboardDataChanged,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
             _FilterBar(
               filters: _filters,
               selectedFilter: _selectedFilter,
@@ -239,6 +280,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
       MaterialPageRoute<void>(
         builder: (_) => AccountScreen(
           user: widget.user,
+          unreadCountListenable: widget.unreadCountListenable,
+          onRefreshUnreadCount: widget.onRefreshUnreadCount,
+          onDashboardDataChanged: widget.onDashboardDataChanged,
           onDashboard: () =>
               Navigator.of(context).popUntil((route) => route.isFirst),
           onReports: () => Navigator.of(context).pop(),
@@ -251,15 +295,26 @@ class _ReportsScreenState extends State<ReportsScreen> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         settings: const RouteSettings(name: '/petugas/laporan/detail'),
-        builder: (_) =>
-            ReportDetailScreen(user: widget.user, reportId: reportId),
+        builder: (_) => ReportDetailScreen(
+          user: widget.user,
+          reportId: reportId,
+          unreadCountListenable: widget.unreadCountListenable,
+          onRefreshUnreadCount: widget.onRefreshUnreadCount,
+          onDashboardDataChanged: widget.onDashboardDataChanged,
+        ),
       ),
     );
   }
 }
 
 class _ReportsHeader extends StatelessWidget {
-  const _ReportsHeader();
+  const _ReportsHeader({
+    required this.unreadCountListenable,
+    required this.onNotifications,
+  });
+
+  final ValueListenable<int?> unreadCountListenable;
+  final VoidCallback onNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -310,10 +365,9 @@ class _ReportsHeader extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(
-            Icons.account_circle_outlined,
-            color: Colors.white,
-            size: 30,
+          UnreadCountBell(
+            unreadCountListenable: unreadCountListenable,
+            onPressed: onNotifications,
           ),
         ],
       ),

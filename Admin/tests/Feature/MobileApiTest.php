@@ -272,7 +272,7 @@ class MobileApiTest extends TestCase
             'video_path' => 'informasi/videos/edukasi.mp4',
         ]);
 
-        $this->getJson('/api/informasi')
+        $this->getJson('http://localhost/api/informasi')
             ->assertOk()
             ->assertJsonPath('data.0.id', $published->id)
             ->assertJsonPath('data.0.video_file_url', 'http://localhost/storage/informasi/videos/edukasi.mp4');

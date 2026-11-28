@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' show ClientException;
+import 'package:http/http.dart' show Client, ClientException;
 
 import '../app_theme.dart';
 import '../models/laporan.dart';
@@ -12,23 +13,33 @@ import '../petugas_api.dart';
 import '../petugas_session.dart';
 import 'account_screen.dart';
 import 'login_screen.dart';
+import 'notifications_screen.dart';
 
 class ReportDetailScreen extends StatefulWidget {
   const ReportDetailScreen({
     super.key,
     required this.user,
     required this.reportId,
+    required this.unreadCountListenable,
+    required this.onRefreshUnreadCount,
+    this.onDashboardDataChanged,
+    this.client,
   });
 
   final PetugasUser user;
   final int reportId;
+  final ValueListenable<int?> unreadCountListenable;
+  final Future<void> Function() onRefreshUnreadCount;
+  final VoidCallback? onDashboardDataChanged;
+  final Client? client;
 
   @override
   State<ReportDetailScreen> createState() => _ReportDetailScreenState();
 }
 
 class _ReportDetailScreenState extends State<ReportDetailScreen> {
-  final PetugasApi _api = PetugasApi();
+  late final PetugasApi _api;
+  late final bool _ownsApiClient;
   final TextEditingController _internalNoteController = TextEditingController();
   final TextEditingController _reporterMessageController =
       TextEditingController();
@@ -38,11 +49,15 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
   bool _isLoading = true;
   bool _isSaving = false;
   bool _sessionExpired = false;
+  bool _accessUnavailable = false;
   int _loadVersion = 0;
+  int _evidenceVersion = 0;
 
   @override
   void initState() {
     super.initState();
+    _ownsApiClient = widget.client == null;
+    _api = PetugasApi(client: widget.client);
     _loadDetail();
   }
 
@@ -51,12 +66,12 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
     _loadVersion++;
     _internalNoteController.dispose();
     _reporterMessageController.dispose();
-    _api.close();
+    if (_ownsApiClient) _api.close();
     super.dispose();
   }
 
   Future<void> _loadDetail({bool showLoading = true}) async {
-    if (_sessionExpired) return;
+    if (_sessionExpired || _accessUnavailable) return;
     final loadVersion = ++_loadVersion;
     if (showLoading && mounted) {
       setState(() {
@@ -77,6 +92,10 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       if (!mounted || loadVersion != _loadVersion) return;
       if (response.statusCode == 401) {
         await _handleUnauthorized();
+        return;
+      }
+      if (response.statusCode == 403 || response.statusCode == 404) {
+        _markAccessUnavailable();
         return;
       }
 
@@ -117,6 +136,8 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
   }
 
   Future<Uint8List?> _loadEvidence(int index) async {
+    if (_accessUnavailable) return null;
+    final evidenceVersion = _evidenceVersion;
     final response = await _api
         .request(
           method: 'GET',
@@ -126,8 +147,17 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         )
         .timeout(const Duration(seconds: 20));
 
+    if (!mounted ||
+        _accessUnavailable ||
+        evidenceVersion != _evidenceVersion) {
+      return null;
+    }
     if (response.statusCode == 401) {
       await _handleUnauthorized();
+      return null;
+    }
+    if (response.statusCode == 403 || response.statusCode == 404) {
+      _markAccessUnavailable();
       return null;
     }
     if (response.statusCode != 200) {
@@ -139,6 +169,11 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       throw const _DetailException('Bukti laporan tidak tersedia.');
     }
 
+    if (!mounted ||
+        _accessUnavailable ||
+        evidenceVersion != _evidenceVersion) {
+      return null;
+    }
     return response.bodyBytes;
   }
 
@@ -180,11 +215,16 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         await _handleUnauthorized();
         return;
       }
+      if (response.statusCode == 403 || response.statusCode == 404) {
+        _markAccessUnavailable();
+        return;
+      }
       if (response.statusCode != 200) {
         final payload = _decodeResponse(response.body);
         throw _DetailException(_responseMessage(response.statusCode, payload));
       }
 
+      widget.onDashboardDataChanged?.call();
       _internalNoteController.clear();
       _reporterMessageController.clear();
       if (!mounted) return;
@@ -254,6 +294,22 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
     });
   }
 
+  void _markAccessUnavailable() {
+    if (!mounted || _accessUnavailable) return;
+    _loadVersion++;
+    _evidenceVersion++;
+    _internalNoteController.clear();
+    _reporterMessageController.clear();
+    setState(() {
+      _accessUnavailable = true;
+      _report = null;
+      _isLoading = false;
+      _errorMessage =
+          'Laporan ini sudah tidak tersedia untuk akun Anda. '
+          'Silakan kembali ke daftar laporan.';
+    });
+  }
+
   Map<String, dynamic> _decodeResponse(String body) {
     final decoded = jsonDecode(body);
     if (decoded is! Map) {
@@ -310,7 +366,37 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _DetailHeader(onBack: () => Navigator.of(context).maybePop()),
+            _DetailHeader(
+              unreadCountListenable: widget.unreadCountListenable,
+              onBack: () => Navigator.of(context).maybePop(),
+              onNotifications: () {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NotificationsScreen(
+                      user: widget.user,
+                      onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                      onOpenReport: (reportId) async {
+                        await Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            settings: const RouteSettings(
+                              name: '/petugas/laporan/detail',
+                            ),
+                            builder: (_) => ReportDetailScreen(
+                              user: widget.user,
+                              reportId: reportId,
+                              unreadCountListenable: widget.unreadCountListenable,
+                              onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                              onDashboardDataChanged:
+                                  widget.onDashboardDataChanged,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
             Expanded(
               child: _isLoading && report == null
                   ? const Center(
@@ -319,7 +405,10 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                       ),
                     )
                   : _errorMessage != null && report == null
-                  ? _DetailError(message: _errorMessage!, onRetry: _loadDetail)
+                  ? _DetailError(
+                      message: _errorMessage!,
+                      onRetry: _accessUnavailable ? null : _loadDetail,
+                    )
                   : report == null
                   ? const SizedBox.shrink()
                   : RefreshIndicator(
@@ -347,6 +436,13 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                             title: 'Catatan internal Petugas',
                             icon: Icons.lock_outline,
                             content: report.catatanPetugas,
+                            emptyText: 'Belum ada catatan internal.',
+                          ),
+                          const SizedBox(height: 14),
+                          _NoteCard(
+                            title: 'Catatan internal Admin',
+                            icon: Icons.lock_outline,
+                            content: report.catatanAdmin,
                             emptyText: 'Belum ada catatan internal.',
                           ),
                           const SizedBox(height: 14),
@@ -391,6 +487,9 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       MaterialPageRoute<void>(
         builder: (_) => AccountScreen(
           user: widget.user,
+          unreadCountListenable: widget.unreadCountListenable,
+          onRefreshUnreadCount: widget.onRefreshUnreadCount,
+          onDashboardDataChanged: widget.onDashboardDataChanged,
           onDashboard: () =>
               Navigator.of(context).popUntil((route) => route.isFirst),
           onReports: () => Navigator.of(context).popUntil(
@@ -404,9 +503,15 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
 }
 
 class _DetailHeader extends StatelessWidget {
-  const _DetailHeader({required this.onBack});
+  const _DetailHeader({
+    required this.unreadCountListenable,
+    required this.onBack,
+    required this.onNotifications,
+  });
 
+  final ValueListenable<int?> unreadCountListenable;
   final VoidCallback onBack;
+  final VoidCallback onNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -451,10 +556,9 @@ class _DetailHeader extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(
-            Icons.account_circle_outlined,
-            color: Colors.white,
-            size: 30,
+          UnreadCountBell(
+            unreadCountListenable: unreadCountListenable,
+            onPressed: onNotifications,
           ),
         ],
       ),
@@ -1008,7 +1112,7 @@ class _DetailError extends StatelessWidget {
   const _DetailError({required this.message, required this.onRetry});
 
   final String message;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -1025,15 +1129,17 @@ class _DetailError extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(message, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Coba lagi'),
-              style: FilledButton.styleFrom(
-                backgroundColor: AppTheme.primaryPink,
+            if (onRetry != null) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Coba lagi'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.primaryPink,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

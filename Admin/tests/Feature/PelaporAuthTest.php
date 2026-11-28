@@ -594,7 +594,12 @@ class PelaporAuthTest extends TestCase
 
         $this->get('/laporan?status=Sedang%20Diproses')
             ->assertOk()
-            ->assertSee('Total: 2 Kasus')
+            ->assertSee('Total: 1 Kasus')
+            ->assertDontSee('Total: 5 Kasus');
+
+        $this->get('/laporan?status=Diproses')
+            ->assertOk()
+            ->assertSee('Total: 1 Kasus')
             ->assertDontSee('Total: 5 Kasus');
     }
 

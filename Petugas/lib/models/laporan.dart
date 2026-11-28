@@ -11,6 +11,7 @@ class Laporan {
     this.kronologi,
     this.buktiLampiran,
     this.riwayatStatus = const [],
+    this.catatanAdmin,
     this.catatanPetugas,
     this.pesanPelapor,
   });
@@ -26,6 +27,7 @@ class Laporan {
   final String? kronologi;
   final String? buktiLampiran;
   final List<Map<String, dynamic>> riwayatStatus;
+  final String? catatanAdmin;
   final String? catatanPetugas;
   final String? pesanPelapor;
 
@@ -51,6 +53,7 @@ class Laporan {
       kronologi: _optionalString(json['kronologi'], 'kronologi'),
       buktiLampiran: _optionalString(json['bukti_lampiran'], 'bukti_lampiran'),
       riwayatStatus: _history(json['riwayat_status']),
+      catatanAdmin: _optionalString(json['catatan_admin'], 'catatan_admin'),
       catatanPetugas: _optionalString(
         json['catatan_petugas'],
         'catatan_petugas',
