@@ -1,6 +1,8 @@
 <?php
 
+use App\Http\Controllers\Api\ForgotPasswordController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\ChatController;
 use App\Http\Controllers\MobileApiController;
 use App\Http\Controllers\PetugasApiController;
 use App\Http\Controllers\PetugasAuthController;
@@ -15,10 +17,21 @@ Route::middleware('throttle:10,1')->group(function () {
     Route::post('/petugas/login', [PetugasAuthController::class, 'login']);
 });
 
+Route::post('/forgot-password/send-otp', [ForgotPasswordController::class, 'sendOtp'])
+    ->middleware('throttle:3,1');
+Route::post('/forgot-password/verify-otp', [ForgotPasswordController::class, 'verifyOtp']);
+Route::post('/forgot-password/reset', [ForgotPasswordController::class, 'resetPassword']);
+
 Route::get('/informasi', [MobileApiController::class, 'informations']);
 
 Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
+
+    // Chat laporan: dipakai Pengguna dan Petugas (hak akses dicek di ChatService).
+    Route::get('/chat/laporan/{reportId}', [ChatController::class, 'context'])->whereNumber('reportId');
+    Route::post('/chat/laporan/{reportId}/sesi', [ChatController::class, 'session'])->whereNumber('reportId');
+    Route::get('/chat/laporan/{reportId}/pesan', [ChatController::class, 'messages'])->whereNumber('reportId');
+    Route::post('/chat/laporan/{reportId}/pesan', [ChatController::class, 'send'])->whereNumber('reportId');
 
     Route::middleware(EnsureApiRole::class.':pengguna')->group(function () {
         Route::get('/user', fn (Request $request) => $request->user()->makeHidden('no_id_card'));
@@ -29,6 +42,9 @@ Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function 
         Route::post('/lapor', [MobileApiController::class, 'storeReport']);
         Route::put('/laporan/{id}', [MobileApiController::class, 'updateReport'])->whereNumber('id');
         Route::delete('/laporan/{id}', [MobileApiController::class, 'deleteReport'])->whereNumber('id');
+        Route::get('/laporan/{id}/bukti/{index}', [MobileApiController::class, 'evidence'])
+            ->whereNumber('id')
+            ->whereNumber('index');
 
         Route::get('/notifikasi/{userId}', [MobileApiController::class, 'notifications'])->whereNumber('userId');
         Route::delete('/notifikasi/{userId}/{reportId}', [MobileApiController::class, 'dismissNotification'])

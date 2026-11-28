@@ -6,6 +6,8 @@ use App\Models\Laporan;
 use App\Models\User;
 use App\Notifications\PengalihanPetugasNotification;
 use App\Notifications\PenugasanAwalPetugasNotification;
+use App\Services\Chat\ChatService;
+use App\Services\Firebase\FirebaseException;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -156,7 +158,12 @@ class LaporanController extends Controller
         }
 
         if ($request->filled('status')) {
-            $query->where('status_penanganan', $request->status);
+            $status = trim($request->status);
+            if ($status === 'Sedang Diproses') {
+                $query->whereIn('status_penanganan', ['Sedang Diproses', 'Diproses']);
+            } else {
+                $query->where('status_penanganan', $status);
+            }
         }
 
         $laporans = $query->with('petugas:id,name')->latest()->paginate(10)->withQueryString();
@@ -655,5 +662,38 @@ class LaporanController extends Controller
             || ! $petugas->notifications()->whereKey($notification->id)->exists()) {
             throw new \RuntimeException('Notifikasi penugasan Petugas tidak tersimpan.');
         }
+    }
+
+    /**
+     * Halaman chat laporan untuk Petugas / Admin (Web).
+     */
+    public function chat(Request $request, int $id, ChatService $chat)
+    {
+        $laporan = Laporan::findOrFail($id);
+
+        return view('laporan.chat', [
+            'laporan' => $laporan,
+            'chatContext' => $chat->context($request->user(), $laporan->id_laporan),
+        ]);
+    }
+
+    /**
+     * Sesi Firebase untuk halaman chat Petugas / Admin (Web).
+     */
+    public function chatSession(Request $request, int $id, ChatService $chat)
+    {
+        $laporan = Laporan::findOrFail($id);
+
+        try {
+            $data = $chat->session($request->user(), $laporan->id_laporan);
+        } catch (FirebaseException $exception) {
+            return response()
+                ->json(['status' => 'error', 'message' => $exception->getMessage()], $exception->status)
+                ->header('Cache-Control', 'private, no-store');
+        }
+
+        return response()
+            ->json(['status' => 'success', 'data' => $data])
+            ->header('Cache-Control', 'private, no-store');
     }
 }
