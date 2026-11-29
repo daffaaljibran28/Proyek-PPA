@@ -1,6 +1,13 @@
 @extends('pelapor.layout')
 @section('title', 'Detail Pengaduan')
 @section('content')
+    {{-- Notifikasi jika chat belum tersedia --}}
+    @if (session('error_chat'))
+        <div class="mb-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800" role="alert">
+            <svg class="mt-0.5 h-4 w-4 shrink-0 text-amber-500" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/></svg>
+            <span>{{ session('error_chat') }}</span>
+        </div>
+    @endif
     <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div>
             <a href="{{ route('pelapor.laporan.index') }}"
@@ -125,13 +132,29 @@
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
                 <h2 class="font-bold">Status Penanganan</h2>
                 @if ($laporan->status_penanganan !== 'Ditolak')
-                    <a href="{{ route('pelapor.laporan.chat', $laporan->id_laporan) }}"
-                       class="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-bold text-white shadow-sm shadow-rose-200 transition hover:bg-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-200">
-                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 0 1-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8Z"/></svg>
-                        Chat Petugas
-                    </a>
+                    @if (in_array($laporan->status_penanganan, ['Sedang Diproses', 'Diproses', 'Selesai']))
+                        <a href="{{ route('pelapor.laporan.chat', $laporan->id_laporan) }}"
+                           class="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-bold text-white shadow-sm shadow-rose-200 transition hover:bg-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-200">
+                            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 0 1-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8Z"/></svg>
+                            Chat Petugas
+                        </a>
+                    @else
+                        <span title="Tersedia setelah laporan diverifikasi admin"
+                              class="inline-flex items-center gap-1.5 rounded-lg bg-gray-100 px-3.5 py-2 text-xs font-bold text-gray-400 cursor-not-allowed select-none">
+                            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 0 1-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8Z"/></svg>
+                            Chat Petugas
+                        </span>
+                    @endif
                 @endif
             </div>
+
+            {{-- Keterangan chat belum tersedia --}}
+            @if ($laporan->status_penanganan === 'Menunggu Verifikasi')
+                <p class="mt-3 flex items-center gap-1.5 text-xs text-amber-700">
+                    <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z" clip-rule="evenodd"/></svg>
+                    Fitur chat akan tersedia setelah laporan diverifikasi oleh admin.
+                </p>
+            @endif
 
             <ol class="mt-5 space-y-4 text-sm">
 

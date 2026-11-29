@@ -88,8 +88,6 @@ Route::middleware(['auth', EnsureAdmin::class])->group(function () {
     Route::get('/dashboard-admin', [LaporanController::class, 'dashboard'])->name('dashboard');
     Route::get('/laporan', [LaporanController::class, 'index'])->name('laporan.index');
     Route::get('/laporan/{id}', [LaporanController::class, 'show'])->name('laporan.show');
-    Route::get('/laporan/{id}/chat', [LaporanController::class, 'chat'])->whereNumber('id')->name('laporan.chat');
-    Route::post('/laporan/{id}/chat/sesi', [LaporanController::class, 'chatSession'])->whereNumber('id')->name('laporan.chat.session');
     Route::get('/laporan/{id}/bukti/{index}', [LaporanController::class, 'evidence'])->whereNumber('index')->name('laporan.evidence');
     Route::put('/laporan/{id}/status', [LaporanController::class, 'updateStatus'])->name('laporan.update-status');
     Route::patch('/laporan/{id}/petugas', [LaporanController::class, 'assignPetugas'])

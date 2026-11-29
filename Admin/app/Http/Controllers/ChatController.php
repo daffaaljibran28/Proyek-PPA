@@ -18,10 +18,21 @@ class ChatController extends Controller
      */
     public function context(Request $request, int $reportId): JsonResponse
     {
+        try {
+            $data = $this->chat->context($request->user(), $reportId);
+        } catch (FirebaseException $exception) {
+            return response()
+                ->json([
+                    'status' => 'error',
+                    'message' => $exception->getMessage(),
+                ], $exception->status)
+                ->header('Cache-Control', 'private, no-store');
+        }
+
         return response()
             ->json([
                 'status' => 'success',
-                'data' => $this->chat->context($request->user(), $reportId),
+                'data' => $data,
             ])
             ->header('Cache-Control', 'private, no-store');
     }

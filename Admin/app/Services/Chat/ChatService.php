@@ -25,6 +25,12 @@ class ChatService
 
     private const VISIBLE_STATUSES = ['Sedang Diproses', 'Diproses', 'Selesai'];
 
+    /**
+     * Status laporan yang memperbolehkan akses chat.
+     * Laporan berstatus 'Menunggu Verifikasi' dan 'Ditolak' tidak dapat mengakses chat.
+     */
+    private const CHAT_ALLOWED_STATUSES = ['Sedang Diproses', 'Diproses', 'Selesai'];
+
     public function __construct(
         private readonly FirebaseConfig $firebase,
         private readonly FirestoreClient $firestore,
@@ -173,11 +179,19 @@ class ChatService
                 ->where('assigned_petugas_id', $viewer->id)
                 ->whereIn('status_penanganan', self::VISIBLE_STATUSES)
                 ->find($reportId),
-            'admin' => Laporan::query()->find($reportId),
             default => null,
         };
 
         abort_if($report === null, 404, 'Laporan tidak ditemukan.');
+
+        // Semua role hanya dapat mengakses chat apabila
+        // laporan sudah diverifikasi admin (bukan 'Menunggu Verifikasi' atau 'Ditolak').
+        if (! in_array($report->status_penanganan, self::CHAT_ALLOWED_STATUSES, true)) {
+            throw new FirebaseException(
+                'Fitur chat belum tersedia. Chat dapat digunakan setelah laporan diverifikasi oleh admin.',
+                403
+            );
+        }
 
         return $report;
     }
@@ -195,6 +209,15 @@ class ChatService
                 ? null
                 : 'Fitur chat belum aktif. Administrator perlu melengkapi konfigurasi Firebase.',
         ];
+    }
+
+    /**
+     * Memeriksa apakah laporan sudah memenuhi syarat untuk membuka ruang chat.
+     * Chat hanya tersedia setelah admin memverifikasi laporan (bukan 'Menunggu Verifikasi' atau 'Ditolak').
+     */
+    public function isChatAllowed(Laporan $laporan): bool
+    {
+        return in_array($laporan->status_penanganan, self::CHAT_ALLOWED_STATUSES, true);
     }
 
     private function penggunaFor(Laporan $report): ?User
@@ -231,10 +254,6 @@ class ChatService
 
         if ($petugas !== null) {
             $participants[] = self::uid($petugas);
-        }
-
-        if ($viewer !== null && $viewer->isAdmin()) {
-            $participants[] = self::uid($viewer);
         }
 
         return [

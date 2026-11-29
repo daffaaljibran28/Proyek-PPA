@@ -355,23 +355,13 @@ class ChatTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_admin_detail_laporan_contains_chat_button_above_penanganan_section(): void
+    public function test_admin_detail_laporan_does_not_contain_chat_feature(): void
     {
-        $response = $this->actingAs($this->admin)
+        $this->actingAs($this->admin)
             ->get("/laporan/{$this->laporan->id_laporan}")
             ->assertOk()
-            ->assertSee('Buka Chat Petugas')
-            ->assertSee('Ruang Chat Laporan')
-            ->assertSee(route('laporan.chat', $this->laporan->id_laporan));
-
-        // Pastikan tombol chat berada sebelum section "Tindak Lanjut Laporan"
-        $content = $response->getContent();
-        $chatPos = strpos($content, 'Buka Chat Petugas');
-        $tindakLanjutPos = strpos($content, 'Tindak Lanjut Laporan');
-
-        $this->assertNotFalse($chatPos);
-        $this->assertNotFalse($tindakLanjutPos);
-        $this->assertLessThan($tindakLanjutPos, $chatPos);
+            ->assertDontSee('Ruang Chat Laporan')
+            ->assertDontSee('Buka Chat Petugas');
     }
 
     public function test_pelapor_detail_laporan_contains_chat_button(): void
@@ -383,50 +373,95 @@ class ChatTest extends TestCase
             ->assertSee(route('pelapor.laporan.chat', $this->laporan->id_laporan));
     }
 
-    public function test_admin_can_access_report_chat_page(): void
+    public function test_admin_cannot_access_chat_routes_or_api(): void
     {
         $this->actingAs($this->admin)
             ->get("/laporan/{$this->laporan->id_laporan}/chat")
-            ->assertOk()
-            ->assertSee('Chat Pelapor')
-            ->assertSee($this->laporan->nomor_laporan)
-            ->assertSee($this->pengguna->name);
-    }
-
-    public function test_admin_can_get_chat_session_in_emulator_mode(): void
-    {
-        Config::set('firebase.project_id', 'sapa-test-project');
-        Config::set('firebase.emulator.firestore_host', '127.0.0.1:8080');
-        Config::set('firebase.emulator.auth_host', '127.0.0.1:9099');
-        Config::set('firebase.web.api_key', 'AIzaSyFakeApiKeyForTesting');
-        Config::set('firebase.web.app_id', '1:123456789:web:abcdef');
-
-        Http::fake([
-            'http://127.0.0.1:8080/v1/projects/sapa-test-project/databases/(default)/documents/chats/*' => Http::response([
-                'fields' => [
-                    'report_id' => ['integerValue' => (string) $this->laporan->id_laporan],
-                    'participants' => ['arrayValue' => ['values' => [
-                        ['stringValue' => 'sapa_admin_'.$this->admin->id],
-                        ['stringValue' => 'sapa_pengguna_'.$this->pengguna->id],
-                    ]]],
-                ],
-            ], 200),
-        ]);
+            ->assertNotFound();
 
         $this->actingAs($this->admin)
             ->postJson("/laporan/{$this->laporan->id_laporan}/chat/sesi")
-            ->assertOk()
-            ->assertJsonPath('status', 'success')
-            ->assertJsonPath('data.chat_id', (string) $this->laporan->id_laporan)
-            ->assertJsonPath('data.uid', 'sapa_admin_'.$this->admin->id)
-            ->assertJsonPath('data.role', 'admin');
+            ->assertNotFound();
+
+        $this->actingAs($this->admin)
+            ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+            ->assertNotFound();
+
+        $this->actingAs($this->admin)
+            ->postJson("/api/chat/laporan/{$this->laporan->id_laporan}/sesi")
+            ->assertNotFound();
     }
 
-    public function test_non_admin_cannot_access_admin_chat_page(): void
+    public function test_pengguna_cannot_access_chat_before_admin_verification(): void
     {
-        // Pengguna biasa mencoba membuka rute admin chat
+        $pendingReport = Laporan::create([
+            'nomor_laporan' => 'LAP-PENDING-CHAT-01',
+            'id_pengguna' => $this->pengguna->id,
+            'nama_pelapor' => $this->pengguna->name,
+            'kategori' => 'Kekerasan Fisik',
+            'sebagai' => 'Korban',
+            'lokasi_kejadian' => 'Surabaya',
+            'tanggal_kejadian' => now()->toDateString(),
+            'kronologi' => 'Laporan menunggu verifikasi admin.',
+            'status_penanganan' => 'Menunggu Verifikasi',
+        ]);
+
+        // 1. API context, session, messages, send ditolak (403)
         $this->actingAs($this->pengguna)
-            ->get("/laporan/{$this->laporan->id_laporan}/chat")
-            ->assertRedirect(route('pelapor.home'));
+            ->getJson("/api/chat/laporan/{$pendingReport->id_laporan}")
+            ->assertForbidden();
+
+        $this->actingAs($this->pengguna)
+            ->postJson("/api/chat/laporan/{$pendingReport->id_laporan}/sesi")
+            ->assertForbidden();
+
+        $this->actingAs($this->pengguna)
+            ->getJson("/api/chat/laporan/{$pendingReport->id_laporan}/pesan")
+            ->assertForbidden();
+
+        $this->actingAs($this->pengguna)
+            ->postJson("/api/chat/laporan/{$pendingReport->id_laporan}/pesan", ['message' => 'Halo'])
+            ->assertForbidden();
+
+        // 2. Web pelapor chat URL redirect kembali ke detail laporan dengan error_chat
+        $this->actingAs($this->pengguna)
+            ->get("/pelapor/pengaduan/{$pendingReport->id_laporan}/chat")
+            ->assertRedirect(route('pelapor.laporan.show', $pendingReport->id_laporan))
+            ->assertSessionHas('error_chat');
+
+        $this->actingAs($this->pengguna)
+            ->postJson("/pelapor/pengaduan/{$pendingReport->id_laporan}/chat/sesi")
+            ->assertForbidden();
+
+        // 3. Halaman detail pelapor menampilkan keterangan bahwa chat belum aktif
+        $this->actingAs($this->pengguna)
+            ->get("/pelapor/pengaduan/{$pendingReport->id_laporan}")
+            ->assertOk()
+            ->assertSee('Fitur chat akan tersedia setelah laporan diverifikasi oleh admin.')
+            ->assertDontSee(route('pelapor.laporan.chat', $pendingReport->id_laporan));
+    }
+
+    public function test_rejected_report_cannot_access_chat(): void
+    {
+        $rejectedReport = Laporan::create([
+            'nomor_laporan' => 'LAP-REJECTED-CHAT-01',
+            'id_pengguna' => $this->pengguna->id,
+            'nama_pelapor' => $this->pengguna->name,
+            'kategori' => 'Kekerasan Fisik',
+            'sebagai' => 'Korban',
+            'lokasi_kejadian' => 'Surabaya',
+            'tanggal_kejadian' => now()->toDateString(),
+            'kronologi' => 'Laporan ditolak admin.',
+            'status_penanganan' => 'Ditolak',
+            'assigned_petugas_id' => $this->petugas->id,
+        ]);
+
+        $this->actingAs($this->pengguna)
+            ->postJson("/api/chat/laporan/{$rejectedReport->id_laporan}/sesi")
+            ->assertForbidden();
+
+        $this->actingAs($this->petugas)
+            ->postJson("/api/chat/laporan/{$rejectedReport->id_laporan}/sesi")
+            ->assertNotFound();
     }
 }

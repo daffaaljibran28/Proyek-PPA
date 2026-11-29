@@ -166,6 +166,13 @@ class PelaporController extends Controller
     {
         $laporan = $this->ownedLaporan($request, $id);
 
+        // Blokir akses chat jika laporan belum diverifikasi admin.
+        if (! $chat->isChatAllowed($laporan)) {
+            return redirect()
+                ->route('pelapor.laporan.show', $id)
+                ->with('error_chat', 'Ruang chat belum tersedia. Chat dapat digunakan setelah laporan diverifikasi oleh admin.');
+        }
+
         return view('pelapor.laporan.chat', [
             'laporan' => $laporan,
             'chatContext' => $chat->context($request->user(), $laporan->id_laporan),

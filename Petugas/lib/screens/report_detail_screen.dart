@@ -1182,8 +1182,16 @@ class _ChatButtonCard extends StatelessWidget {
   final Laporan report;
   final PetugasUser user;
 
+  static const _allowedStatuses = {
+    'Sedang Diproses',
+    'Diproses',
+    'Selesai',
+  };
+
   @override
   Widget build(BuildContext context) {
+    final isChatAllowed = _allowedStatuses.contains(report.statusPenanganan);
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -1207,12 +1215,16 @@ class _ChatButtonCard extends StatelessWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFEEF2),
+                  color: isChatAllowed
+                      ? const Color(0xFFFFEEF2)
+                      : const Color(0xFFF3F4F6),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.chat_bubble_outline_rounded,
-                  color: AppTheme.primaryPink,
+                  color: isChatAllowed
+                      ? AppTheme.primaryPink
+                      : const Color(0xFF9CA3AF),
                   size: 20,
                 ),
               ),
@@ -1245,8 +1257,13 @@ class _ChatButtonCard extends StatelessWidget {
             height: 42,
             child: ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryPink,
-                foregroundColor: Colors.white,
+                backgroundColor: isChatAllowed
+                    ? AppTheme.primaryPink
+                    : const Color(0xFFE5E7EB),
+                foregroundColor:
+                    isChatAllowed ? Colors.white : const Color(0xFF9CA3AF),
+                disabledBackgroundColor: const Color(0xFFE5E7EB),
+                disabledForegroundColor: const Color(0xFF9CA3AF),
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -1260,18 +1277,54 @@ class _ChatButtonCard extends StatelessWidget {
                   fontSize: 13,
                 ),
               ),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ChatScreen(
-                      report: report,
-                      user: user,
-                    ),
-                  ),
-                );
-              },
+              onPressed: isChatAllowed
+                  ? () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => ChatScreen(
+                            report: report,
+                            user: user,
+                          ),
+                        ),
+                      );
+                    }
+                  : null,
             ),
           ),
+          if (!isChatAllowed) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    size: 15,
+                    color: Color(0xFFD97706),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      report.statusPenanganan == 'Ditolak'
+                          ? 'Fitur chat tidak tersedia karena laporan telah ditolak.'
+                          : 'Fitur chat baru tersedia setelah laporan diverifikasi oleh admin.',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        color: const Color(0xFF92400E),
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
