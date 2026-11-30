@@ -59,7 +59,11 @@ class PetugasApiTest extends TestCase
             'password' => 'Password123!',
             'role' => 'petugas',
         ])->assertCreated()
-            ->assertJsonPath('data.role', 'pengguna');
+            ->assertJsonPath('data.email', 'public-registration@example.test');
+        $this->assertDatabaseHas('user', [
+            'email' => 'public-registration@example.test',
+            'email_verified_at' => null,
+        ]);
     }
 
     public function test_petugas_can_login_on_multiple_devices_without_revoking_previous_tokens(): void
@@ -331,6 +335,7 @@ class PetugasApiTest extends TestCase
             'role' => $role,
             'is_active' => $active,
             'password' => Hash::make('Password123!'),
+            'email_verified_at' => $role === 'pengguna' ? now() : null,
         ]);
     }
 

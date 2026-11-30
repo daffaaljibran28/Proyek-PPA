@@ -3,12 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\EmailVerificationOtpService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
-    public function register(Request $request)
+    public function register(Request $request, EmailVerificationOtpService $otpService)
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -33,16 +34,19 @@ class AuthController extends Controller
             'no_hp' => $validated['no_hp'],
             'role' => 'pengguna',
             'password' => Hash::make($validated['password']),
+            'email_verified_at' => null,
         ]);
+
+        $otpService->send($user);
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Registrasi berhasil',
-            'data' => $user,
+            'message' => 'Registrasi berhasil. Kode OTP verifikasi telah dikirim ke email Anda.',
+            'data' => ['email' => $user->email],
         ], 201);
     }
 
-    public function login(Request $request)
+    public function login(Request $request, EmailVerificationOtpService $otpService)
     {
         $request->validate([
             'email' => 'required|string|max:255',
@@ -63,6 +67,20 @@ class AuthController extends Controller
                 'status' => 'error',
                 'message' => 'Email atau password salah!',
             ], 401);
+        }
+
+        if ($user->email_verified_at === null) {
+            $otpSent = $otpService->sendForLogin($user);
+
+            return response()->json([
+                'status' => 'error',
+                'code' => 'EMAIL_NOT_VERIFIED',
+                'message' => 'Email belum diverifikasi. Masukkan kode OTP untuk melanjutkan.',
+                'data' => [
+                    'email' => $user->email,
+                    'otp_sent' => $otpSent,
+                ],
+            ], 403);
         }
 
         $user->tokens()->where('name', 'flutter-app')->delete();

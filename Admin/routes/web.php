@@ -43,6 +43,10 @@ Route::prefix('pelapor')->name('pelapor.')->group(function () {
     Route::get('/register', [PelaporAuthController::class, 'showRegister'])->name('register');
     Route::post('/register', [PelaporAuthController::class, 'register'])->middleware('throttle:5,1')->name('register.post');
 
+    Route::get('/verifikasi-email', [PelaporAuthController::class, 'showEmailVerification'])->name('email-verification');
+    Route::post('/verifikasi-email', [PelaporAuthController::class, 'verifyEmail'])->middleware('throttle:10,1')->name('email-verification.verify');
+    Route::post('/verifikasi-email/kirim-ulang', [PelaporAuthController::class, 'resendEmailVerification'])->middleware('throttle:3,1')->name('email-verification.resend');
+
     Route::get('/lupa-password', [PelaporAuthController::class, 'showLinkRequestForm'])->name('password.request');
 });
 

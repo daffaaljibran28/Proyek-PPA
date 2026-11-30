@@ -17,6 +17,7 @@ Database MySQL, akun, laporan, lampiran, informasi, dan sesi API digunakan bersa
 ### Pelapor
 
 - Registrasi dan login dengan email atau nomor HP
+- Verifikasi email dengan OTP 6 digit sebelum akun dapat login
 - Buat laporan dengan kategori, kronologi, lokasi, tanggal kejadian, dan bukti lampiran
 - Pilih lokasi kejadian melalui peta pada aplikasi Flutter
 - Melihat riwayat, detail, dan perkembangan status laporan
@@ -114,6 +115,8 @@ php artisan db:seed
 npm run build
 ```
 
+Atur `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, dan `MAIL_FROM_ADDRESS` di `Admin/.env` agar OTP verifikasi email dan reset kata sandi dapat dikirim. Registrasi web dan Flutter akan mengarahkan pengguna ke form verifikasi; kode berlaku 10 menit dan dapat dikirim ulang dengan pembatasan permintaan.
+
 Saat pengembangan, jalankan server Laravel dan aset Vite dalam dua terminal:
 
 ```powershell
@@ -143,6 +146,7 @@ Setelah backend berjalan:
 - `http://localhost:8000/dashboard-admin` — dashboard admin
 - `http://localhost:8000/pelapor/login` — login pelapor web
 - `http://localhost:8000/pelapor/register` — registrasi pelapor web
+- `http://localhost:8000/pelapor/verifikasi-email` — verifikasi email pelapor
 - `http://localhost:8000/pelapor/lupa-password` — lupa kata sandi web
 
 ## Konfigurasi Video Informasi

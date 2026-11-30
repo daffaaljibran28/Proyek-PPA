@@ -45,6 +45,7 @@ class AdminInformasiTest extends TestCase
             'email' => 'pelapor-informasi@example.test',
             'password' => Hash::make('Password123!'),
             'role' => 'pengguna',
+            'email_verified_at' => now(),
         ]));
         $this->get(route('pelapor.information'))
             ->assertOk()
@@ -115,6 +116,7 @@ class AdminInformasiTest extends TestCase
             'email' => 'pelapor-link@example.test',
             'password' => Hash::make('Password123!'),
             'role' => 'pengguna',
+            'email_verified_at' => now(),
         ]));
         $this->get(route('pelapor.information'))
             ->assertOk()

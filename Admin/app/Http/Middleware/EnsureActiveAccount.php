@@ -17,6 +17,17 @@ class EnsureActiveAccount
             ], 403);
         }
 
+        if (
+            strtolower((string) $request->user()->role) === 'pengguna'
+            && $request->user()->email_verified_at === null
+        ) {
+            return response()->json([
+                'status' => 'error',
+                'code' => 'EMAIL_NOT_VERIFIED',
+                'message' => 'Email belum diverifikasi. Masukkan kode OTP untuk melanjutkan.',
+            ], 403);
+        }
+
         return $next($request);
     }
 }

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:ppa_flutter/theme.dart';
+import '../email_verification/email_verification_screen.dart';
+import '../email_verification/email_verification_service.dart';
 
 class Register extends StatefulWidget {
   const Register({super.key});
@@ -256,16 +258,17 @@ class _RegisterState extends State<Register> {
 
       if (res.statusCode == 200 || res.statusCode == 201) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Registrasi berhasil! Silakan login.',
-                style: GoogleFonts.plusJakartaSans()),
-            backgroundColor: Colors.green,
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => EmailVerificationScreen(
+              email: email,
+              service: EmailVerificationService(baseUrl: AppTheme.apiUrl),
+              initialMessage:
+                  'Kode OTP telah dikirim. Periksa inbox atau folder spam email Anda.',
+            ),
           ),
         );
-        Future.delayed(const Duration(milliseconds: 800), () {
-          if (mounted) Navigator.pop(context);
-        });
       } else {
         if (!mounted) return;
         String pesanPeringatan = '';

@@ -5,12 +5,14 @@ namespace Tests\Feature;
 use App\Models\Informasi;
 use App\Models\Laporan;
 use App\Models\User;
+use App\Mail\VerificationOtpMail;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -20,6 +22,7 @@ class MobileApiTest extends TestCase
 
     public function test_registration_and_login_issue_a_mobile_token(): void
     {
+        Mail::fake();
         $registration = $this->postJson('/api/register', [
             'name' => 'Pelapor Uji',
             'nik' => '3201010101010001',
@@ -30,8 +33,34 @@ class MobileApiTest extends TestCase
             'password' => 'password123',
         ]);
         $registration->assertCreated()
-            ->assertJsonPath('data.role', 'pengguna')
-            ->assertJsonMissingPath('data.password');
+            ->assertJsonPath('data.email', 'pelapor@example.test');
+        $this->assertDatabaseHas('user', [
+            'email' => 'pelapor@example.test',
+            'email_verified_at' => null,
+        ]);
+        Mail::assertSent(VerificationOtpMail::class);
+        $otp = Mail::sent(VerificationOtpMail::class)->first()->otp;
+        $storedOtp = \App\Models\EmailVerificationOtp::where('email', 'pelapor@example.test')->firstOrFail();
+        $this->assertTrue(Hash::check($otp, $storedOtp->otp));
+        $this->assertTrue($storedOtp->expires_at->isFuture());
+
+        $this->postJson('/api/login', [
+            'email' => '081234567890',
+            'password' => 'password123',
+        ])->assertForbidden()
+            ->assertJsonPath('code', 'EMAIL_NOT_VERIFIED')
+            ->assertJsonPath('data.otp_sent', true);
+        $otp = Mail::sent(VerificationOtpMail::class)->last()->otp;
+        $storedOtp = \App\Models\EmailVerificationOtp::where('email', 'pelapor@example.test')->firstOrFail();
+        $this->assertTrue(Hash::check($otp, $storedOtp->otp));
+
+        $this->postJson('/api/email-verification/verify-otp', [
+            'email' => 'pelapor@example.test',
+            'otp' => $otp,
+        ])->assertOk();
+        $this->assertDatabaseMissing('email_verification_otps', [
+            'email' => 'pelapor@example.test',
+        ]);
 
         $this->postJson('/api/login', [
             'email' => '081234567890',
@@ -423,6 +452,7 @@ class MobileApiTest extends TestCase
             'no_hp' => '08'.random_int(100000000, 999999999),
             'role' => 'pengguna',
             'password' => Hash::make('password123'),
+            'email_verified_at' => now(),
         ]);
     }
 }

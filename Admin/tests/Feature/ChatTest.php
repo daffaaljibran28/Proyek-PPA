@@ -42,6 +42,7 @@ class ChatTest extends TestCase
             'password' => Hash::make('Password123!'),
             'role' => 'pengguna',
             'is_active' => true,
+            'email_verified_at' => now(),
         ]);
 
         $this->otherPengguna = User::create([
@@ -50,6 +51,7 @@ class ChatTest extends TestCase
             'password' => Hash::make('Password123!'),
             'role' => 'pengguna',
             'is_active' => true,
+            'email_verified_at' => now(),
         ]);
 
         $this->petugas = User::create([
