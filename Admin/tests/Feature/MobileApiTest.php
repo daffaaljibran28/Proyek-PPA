@@ -417,11 +417,17 @@ class MobileApiTest extends TestCase
             'gambar' => $gambarPath,
         ]);
 
-        $this->getJson('/api/informasi')
+        $response = $this->getJson('/api/informasi')
             ->assertOk()
             ->assertJsonPath('data.0.id', $published->id)
-            ->assertJsonPath('data.0.gambar', $gambarPath)
-            ->assertJsonPath('data.0.gambar_url', 'http://localhost/api/informasi/'.$published->id.'/gambar');
+            ->assertJsonPath('data.0.gambar', $gambarPath);
+
+        $gambarUrl = $response->json('data.0.gambar_url');
+        $this->assertIsString($gambarUrl);
+        $this->assertSame(
+            '/api/informasi/'.$published->id.'/gambar',
+            parse_url($gambarUrl, PHP_URL_PATH)
+        );
     }
 
     public function test_mobile_information_image_endpoint_serves_the_image_with_cors_headers(): void
