@@ -12,7 +12,7 @@ class AdminInformasiController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Informasi::query();
+        $query = Informasi::query()->with('creator');
 
         // Filter berdasarkan pencarian judul
         if ($request->filled('search')) {
@@ -65,7 +65,7 @@ class AdminInformasiController extends Controller
         }
         unset($validated['video']);
 
-        Informasi::create($validated);
+        Informasi::create($validated + ['created_by' => $request->user()->id]);
 
         return redirect()->route('admin.informasi.index')->with('success', 'Informasi berhasil ditambahkan.');
     }

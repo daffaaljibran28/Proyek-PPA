@@ -62,17 +62,23 @@ class PelaporController extends Controller
         }
 
         $laporans = $query->latest()->paginate(10)->withQueryString();
-        $laporanTerakhir = Laporan::where('id_pengguna', $request->user()->id)->latest()->first();
-        $canCreateReport = !$laporanTerakhir || in_array($laporanTerakhir->status_penanganan, ['Selesai', 'Ditolak'], true);
+        $laporanAktif = Laporan::where('id_pengguna', $request->user()->id)
+            ->unresolved()
+            ->latest()
+            ->first();
+        $canCreateReport = !$laporanAktif;
 
         return view('pelapor.laporan.index', compact('laporans', 'status', 'canCreateReport'));
     }
 
     public function create(Request $request)
     {
-        $laporanTerakhir = Laporan::where('id_pengguna', $request->user()->id)->latest()->first();
-        if ($laporanTerakhir && !in_array($laporanTerakhir->status_penanganan, ['Selesai', 'Ditolak'], true)) {
-            return redirect()->route('pelapor.laporan.show', $laporanTerakhir->id_laporan)
+        $laporanAktif = Laporan::where('id_pengguna', $request->user()->id)
+            ->unresolved()
+            ->latest()
+            ->first();
+        if ($laporanAktif) {
+            return redirect()->route('pelapor.laporan.show', $laporanAktif->id_laporan)
                 ->with('error', 'Anda masih memiliki pengaduan yang sedang ditangani.');
         }
 
@@ -89,9 +95,12 @@ class PelaporController extends Controller
         $userId = $request->user()->id;
 
         // 1. Cek apakah masih ada pengaduan yang aktif (belum Selesai/Ditolak)
-        $laporanTerakhir = Laporan::where('id_pengguna', $userId)->latest()->first();
-        if ($laporanTerakhir && !in_array($laporanTerakhir->status_penanganan, ['Selesai', 'Ditolak'], true)) {
-            return redirect()->route('pelapor.laporan.show', $laporanTerakhir->id_laporan)
+        $laporanAktif = Laporan::where('id_pengguna', $userId)
+            ->unresolved()
+            ->latest()
+            ->first();
+        if ($laporanAktif) {
+            return redirect()->route('pelapor.laporan.show', $laporanAktif->id_laporan)
                 ->with('error', 'Anda masih memiliki pengaduan yang sedang ditangani.');
         }
 
@@ -127,14 +136,14 @@ class PelaporController extends Controller
             'id_pengguna' => $userId,
             'nama_pelapor' => $request->user()->name,
             'status_penanganan' => 'Menunggu Verifikasi',
-            'riwayat_status' => [[
-                'status' => 'Menunggu Verifikasi',
-                'pesan' => null,
-                'pada' => now()->toIso8601String(),
-                'oleh' => 'Sistem',
-            ]],
         ]);
-        
+
+        $laporan->appendStatusHistory([
+            'status' => 'Menunggu Verifikasi',
+            'pesan' => null,
+            'pada' => now()->toIso8601String(),
+            'oleh' => 'Sistem',
+        ]);
         $this->appendPhotos($laporan, $photos);
 
         return redirect()->route('pelapor.laporan.show', $laporan->id_laporan)
@@ -270,8 +279,9 @@ class PelaporController extends Controller
     {
         $state = $this->notificationState($request);
         $laporans = Laporan::where('id_pengguna', $request->user()->id)
-            ->whereNotNull('riwayat_status')
-            ->get(['id_laporan', 'riwayat_status']);
+            ->whereHas('statusHistoryEntries')
+            ->with('statusHistoryEntries')
+            ->get(['id_laporan']);
 
         foreach ($laporans as $laporan) {
             foreach ($laporan->riwayat_status ?? [] as $eventIndex => $entry) {
@@ -487,7 +497,7 @@ class PelaporController extends Controller
 
     private function photoReferences(Laporan $laporan): array
     {
-        return array_values(array_filter(array_map('trim', explode(',', (string) $laporan->bukti_lampiran))));
+        return $laporan->evidenceFiles()->pluck('path')->all();
     }
 
     private function replacePhotos(Laporan $laporan, array $photos): void
@@ -511,9 +521,7 @@ class PelaporController extends Controller
             $newReferences[] = $photo->storeAs($directory, $filename, 'local');
         }
 
-        $value = implode(', ', $newReferences);
-        $laporan->bukti_lampiran = $value;
-        $laporan->save();
+        $laporan->replaceEvidencePaths($newReferences);
     }
 
     private function appendPhotos(Laporan $laporan, array $photos): void
@@ -522,18 +530,14 @@ class PelaporController extends Controller
             return;
         }
 
-        $references = $this->photoReferences($laporan);
         $directory = 'laporan/' . $laporan->id_laporan;
         Storage::disk('local')->makeDirectory($directory);
         foreach ($photos as $photo) {
             $extension = strtolower($photo->getClientOriginalExtension());
             $filename = Str::random(16) . '.' . $extension;
-            $references[] = $photo->storeAs($directory, $filename, 'local');
+            $path = $photo->storeAs($directory, $filename, 'local');
+            $laporan->addEvidencePath($path);
         }
-
-        $value = implode(', ', $references);
-        $laporan->bukti_lampiran = $value;
-        $laporan->save();
     }
 
 }

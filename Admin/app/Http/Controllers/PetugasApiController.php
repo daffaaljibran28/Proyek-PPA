@@ -52,6 +52,7 @@ class PetugasApiController extends Controller
             'status_penanganan',
             'created_at',
         ]);
+        $reports->each(static fn (Laporan $report) => $report->makeHidden(['bukti_lampiran', 'riwayat_status']));
 
         return response()->json(['status' => 'success', 'data' => $reports]);
     }
@@ -69,10 +70,7 @@ class PetugasApiController extends Controller
     public function evidence(Request $request, int $id, int $index)
     {
         $report = $this->assignedReport($request, $id);
-        $files = array_values(array_filter(array_map(
-            'trim',
-            explode(',', (string) $report->bukti_lampiran)
-        )));
+        $files = $report->evidenceFiles()->pluck('path')->all();
         $path = $files[$index] ?? abort(404);
         $segments = explode('/', $path);
 
@@ -167,15 +165,14 @@ class PetugasApiController extends Controller
                     : rtrim((string) $report->catatan_petugas).PHP_EOL.PHP_EOL.$entriCatatan;
             }
 
+            $riwayatBaru = null;
             if ($ubahStatus || $pesanPelapor !== '') {
-                $riwayat = $report->riwayat_status ?? [];
-                $riwayat[] = [
+                $riwayatBaru = [
                     'status' => $report->status_penanganan,
                     'pesan' => $pesanPelapor !== '' ? $pesanPelapor : null,
                     'pada' => now()->toIso8601String(),
                     'oleh' => 'Petugas',
                 ];
-                $report->riwayat_status = $riwayat;
                 $report->notifikasi_dihapus = false;
             }
 
@@ -184,6 +181,9 @@ class PetugasApiController extends Controller
             }
 
             $report->save();
+            if ($riwayatBaru !== null) {
+                $report->appendStatusHistory($riwayatBaru);
+            }
 
             return $report->fresh();
         });

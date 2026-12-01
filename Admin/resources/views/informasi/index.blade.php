@@ -53,6 +53,7 @@
                     <tr class="bg-rose-50/50 text-gray-500 text-xs font-bold uppercase border-b border-rose-100">
                         <th class="py-3 px-4">No</th>
                         <th class="py-3 px-4">Judul Informasi</th>
+                        <th class="py-3 px-4">Dibuat Oleh</th>
                         <th class="py-3 px-4">Status</th>
                         <th class="py-3 px-4">Tanggal Publish</th>
                         <th class="py-3 px-4 text-center">Aksi</th>
@@ -65,6 +66,7 @@
                             {{ $informasis->firstItem() + $index }}
                         </td>
                         <td class="py-4 px-4 font-bold text-gray-900">{{ $item->judul }}</td>
+                        <td class="py-4 px-4 text-gray-600">{{ $item->creator?->name ?? '-' }}</td>
                         <td class="py-4 px-4">
                             @if($item->status == 'published')
                                 <span class="bg-emerald-50 text-emerald-600 px-3 py-1 rounded-full font-bold">Published</span>
@@ -88,7 +90,7 @@
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="5" class="text-center py-8 text-gray-400">Belum ada data informasi atau edukasi.</td>
+                        <td colspan="6" class="text-center py-8 text-gray-400">Belum ada data informasi atau edukasi.</td>
                     </tr>
                     @endforelse
                 </tbody>

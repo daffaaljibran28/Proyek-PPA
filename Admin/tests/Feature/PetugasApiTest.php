@@ -145,7 +145,9 @@ class PetugasApiTest extends TestCase
         $this->withToken($token)->getJson('/api/petugas/laporan')
             ->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.id_laporan', $assigned->id_laporan);
+            ->assertJsonPath('data.0.id_laporan', $assigned->id_laporan)
+            ->assertJsonMissingPath('data.0.bukti_lampiran')
+            ->assertJsonMissingPath('data.0.riwayat_status');
 
         $this->resetAuthGuard();
         $this->withToken($token)->getJson("/api/petugas/laporan/{$assigned->id_laporan}")

@@ -36,9 +36,10 @@ class AppServiceProvider extends ServiceProvider
                 $deletedNotifications = is_array($state['deleted'] ?? null) ? $state['deleted'] : [];
 
                 $notifications = Laporan::where('id_pengguna', $user->id)
-                    ->whereNotNull('riwayat_status')
+                    ->whereHas('statusHistoryEntries')
+                    ->with('statusHistoryEntries')
                     ->latest('updated_at')
-                    ->get(['id_laporan', 'nomor_laporan', 'kategori', 'riwayat_status'])
+                    ->get(['id_laporan', 'nomor_laporan', 'kategori'])
                     ->flatMap(function (Laporan $laporan) use ($readNotifications, $deletedNotifications): array {
                         return collect($laporan->riwayat_status ?? [])->map(function (array $entry, int $eventIndex) use ($laporan, $readNotifications, $deletedNotifications): array {
                             $notificationKey = $laporan->id_laporan . ':' . $eventIndex;

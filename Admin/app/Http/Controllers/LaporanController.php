@@ -63,9 +63,14 @@ class LaporanController extends Controller
             'lokasi_kejadian'   => $request->lokasi_kejadian,
             'tanggal_kejadian'  => $tanggal,
             'kronologi'         => $request->kronologi,
-            'bukti_lampiran'    => $request->bukti_lampiran,
             'status_penanganan' => 'Menunggu Verifikasi',
         ]);
+
+        $paths = array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) $request->bukti_lampiran)
+        )));
+        $laporan->replaceEvidencePaths($paths);
 
         return response()->json([
             'status'  => 'success',
@@ -187,7 +192,7 @@ class LaporanController extends Controller
         abort_unless($request->user()?->isAdmin(), 403);
 
         $laporan = Laporan::where('id_laporan', $id)->firstOrFail();
-        $files = array_values(array_filter(array_map('trim', explode(',', (string) $laporan->bukti_lampiran))));
+        $files = $laporan->evidenceFiles()->pluck('path')->all();
         $path = $files[$index] ?? abort(404);
 
         abort_unless(str_starts_with($path, 'laporan/' . $laporan->id_laporan . '/') && Storage::disk('local')->exists($path), 404);
@@ -268,17 +273,16 @@ class LaporanController extends Controller
                 $laporan->status_penanganan = $statusBaru;
             }
 
-            $riwayat = $laporan->riwayat_status ?? [];
             $statusBerubah = $statusBaru !== null && $statusBaru !== $laporan->getOriginal('status_penanganan');
+            $riwayatBaru = null;
 
             if ($statusBerubah || $pesanPelapor !== '') {
-                $riwayat[] = [
+                $riwayatBaru = [
                     'status' => $laporan->status_penanganan,
                     'pesan' => $pesanPelapor !== '' ? $pesanPelapor : null,
                     'pada' => now()->toIso8601String(),
                     'oleh' => auth()->user()->name,
                 ];
-                $laporan->riwayat_status = $riwayat;
                 $laporan->notifikasi_dihapus = false;
             }
 
@@ -291,6 +295,9 @@ class LaporanController extends Controller
             }
 
             $laporan->save();
+            if ($riwayatBaru !== null) {
+                $laporan->appendStatusHistory($riwayatBaru);
+            }
 
             return 'updated';
         });

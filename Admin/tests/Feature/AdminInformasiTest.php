@@ -38,6 +38,8 @@ class AdminInformasiTest extends TestCase
 
         $informasi = Informasi::firstOrFail();
         $this->assertStringStartsWith('informasi/videos/', $informasi->video_path);
+        $this->assertSame(auth()->id(), $informasi->created_by);
+        $this->assertSame('Admin Uji', $informasi->creator->name);
         Storage::disk('public')->assertExists($informasi->video_path);
 
         $this->actingAs(User::create([
@@ -51,6 +53,24 @@ class AdminInformasiTest extends TestCase
             ->assertOk()
             ->assertSee('<video controls playsinline', false)
             ->assertSee('/storage/'.$informasi->video_path, false);
+    }
+
+    public function test_deleting_an_information_creator_preserves_information(): void
+    {
+        $creator = auth()->user();
+        $informasi = Informasi::create([
+            'judul' => 'Informasi tetap ada',
+            'konten' => 'Konten edukasi.',
+            'status' => 'draf',
+            'created_by' => $creator->id,
+        ]);
+
+        $creator->delete();
+
+        $this->assertDatabaseHas('informasis', [
+            'id' => $informasi->id,
+            'created_by' => null,
+        ]);
     }
 
     public function test_create_and_edit_forms_show_the_unified_attachment_selector(): void

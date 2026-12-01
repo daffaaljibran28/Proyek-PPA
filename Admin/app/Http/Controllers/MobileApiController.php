@@ -71,6 +71,7 @@ class MobileApiController extends Controller
     public function reports(Request $request)
     {
         $reports = Laporan::where('id_pengguna', $request->user()->id)
+            ->with(['evidenceFiles', 'statusHistoryEntries'])
             ->latest()
             ->get()
             ->map(fn (Laporan $report) => $this->pelaporReport($report));
@@ -81,6 +82,7 @@ class MobileApiController extends Controller
     public function latestReport(Request $request)
     {
         $report = Laporan::where('id_pengguna', $request->user()->id)
+            ->with(['evidenceFiles', 'statusHistoryEntries'])
             ->latest()
             ->first();
 
@@ -100,6 +102,18 @@ class MobileApiController extends Controller
 
     public function storeReport(Request $request, NomorLaporanGenerator $nomorLaporanGenerator)
     {
+        $laporanAktif = Laporan::where('id_pengguna', $request->user()->id)
+            ->unresolved()
+            ->latest()
+            ->first();
+
+        if ($laporanAktif) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Anda masih memiliki pengaduan yang sedang ditangani.',
+            ], 422);
+        }
+
         $validated = $request->validate([
             'kategori' => ['required', 'string', 'max:100'],
             'sebagai' => ['nullable', 'string', 'max:50'],
@@ -122,15 +136,16 @@ class MobileApiController extends Controller
             'status_penanganan' => 'Menunggu Verifikasi',
         ]);
 
-        $paths = [];
         foreach ($request->file('bukti_lampiran', []) as $file) {
-            $paths[] = $file->store('laporan/'.$report->id_laporan, 'local');
+            $report->addEvidencePath($file->store('laporan/'.$report->id_laporan, 'local'));
         }
 
-        if ($paths !== []) {
-            $report->bukti_lampiran = implode(',', $paths);
-            $report->save();
-        }
+        $report->appendStatusHistory([
+            'status' => 'Menunggu Verifikasi',
+            'pesan' => null,
+            'pada' => now()->toIso8601String(),
+            'oleh' => 'Sistem',
+        ]);
 
         return response()->json([
             'status' => 'success',
@@ -174,10 +189,10 @@ class MobileApiController extends Controller
             'Laporan hanya dapat dihapus sebelum mulai diproses.'
         );
         $directory = 'laporan/'.$report->id_laporan.'/';
-        $paths = array_values(array_filter(
-            array_map('trim', explode(',', (string) $report->bukti_lampiran)),
-            fn (string $path) => str_starts_with($path, $directory)
-        ));
+        $paths = $report->evidenceFiles()
+            ->where('path', 'like', $directory.'%')
+            ->pluck('path')
+            ->all();
 
         $report->delete();
         Storage::disk('local')->delete($paths);
@@ -188,10 +203,7 @@ class MobileApiController extends Controller
     public function evidence(Request $request, int $id, int $index)
     {
         $report = $this->ownedReport($request, $id);
-        $files = array_values(array_filter(array_map(
-            'trim',
-            explode(',', (string) $report->bukti_lampiran)
-        )));
+        $files = $report->evidenceFiles()->pluck('path')->all();
         $path = $files[$index] ?? abort(404);
 
         abort_unless(
@@ -214,13 +226,13 @@ class MobileApiController extends Controller
 
         $notifications = Laporan::where('id_pengguna', $userId)
             ->where('notifikasi_dihapus', false)
+            ->with('statusHistoryEntries')
             ->latest('updated_at')
             ->get([
                 'id_laporan',
                 'nomor_laporan',
                 'status_penanganan',
                 'pesan_pelapor',
-                'riwayat_status',
                 'created_at',
                 'updated_at',
             ])
