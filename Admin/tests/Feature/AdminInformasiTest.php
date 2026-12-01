@@ -53,6 +53,32 @@ class AdminInformasiTest extends TestCase
             ->assertSee('/storage/'.$informasi->video_path, false);
     }
 
+    public function test_create_and_edit_forms_show_the_unified_attachment_selector(): void
+    {
+        $this->get(route('admin.informasi.create'))
+            ->assertOk()
+            ->assertSee('Lampiran Informasi')
+            ->assertSee('Gambar / Foto')
+            ->assertSee('Tautan YouTube / Vimeo')
+            ->assertSee('File Video')
+            ->assertSee('Pilih salah satu opsi lampiran di atas untuk menampilkan formulirnya.')
+            ->assertSee('data-attachment-panel="gambar" hidden', false);
+
+        $gambarPath = UploadedFile::fake()->image('edukasi.jpg')->store('informasi', 'public');
+        $informasi = Informasi::create([
+            'judul' => 'Edukasi',
+            'konten' => 'Isi.',
+            'status' => 'draf',
+            'tanggal_publish' => today(),
+            'gambar' => $gambarPath,
+        ]);
+
+        $this->get(route('admin.informasi.edit', $informasi))
+            ->assertOk()
+            ->assertSee('data-attachment-form', false)
+            ->assertSee('Hapus lampiran saat ini');
+    }
+
     public function test_admin_can_remove_existing_image_and_video_from_an_information_item(): void
     {
         $gambar = UploadedFile::fake()->image('edukasi.jpg');
@@ -73,8 +99,7 @@ class AdminInformasiTest extends TestCase
             'konten' => $informasi->konten,
             'status' => $informasi->status,
             'tanggal_publish' => today()->toDateString(),
-            'hapus_gambar' => '1',
-            'hapus_video' => '1',
+            'hapus_lampiran' => '1',
         ])->assertRedirect(route('admin.informasi.index'))->assertSessionHasNoErrors();
 
         $this->assertNull($informasi->fresh()->gambar);
@@ -99,6 +124,91 @@ class AdminInformasiTest extends TestCase
             'tanggal_publish' => today()->toDateString(),
             'video_url' => 'https://example.com/video',
         ])->assertRedirect(route('admin.informasi.create'))->assertSessionHasErrors('video_url');
+    }
+
+    public function test_upload_rejects_multiple_attachment_types(): void
+    {
+        $attachmentCombinations = [
+            [
+                'gambar' => UploadedFile::fake()->image('edukasi.jpg'),
+                'video' => UploadedFile::fake()->create('edukasi.mp4', 100, 'video/mp4'),
+            ],
+            [
+                'gambar' => UploadedFile::fake()->image('edukasi.jpg'),
+                'video_url' => 'https://youtu.be/abcdefghijk',
+            ],
+            [
+                'video' => UploadedFile::fake()->create('edukasi.mp4', 100, 'video/mp4'),
+                'video_url' => 'https://youtu.be/abcdefghijk',
+            ],
+        ];
+
+        foreach ($attachmentCombinations as $attachments) {
+            $this->from(route('admin.informasi.create'))->post(route('admin.informasi.store'), array_merge([
+                'judul' => 'Edukasi',
+                'konten' => 'Isi.',
+                'status' => 'draf',
+                'tanggal_publish' => today()->toDateString(),
+            ], $attachments))
+                ->assertRedirect(route('admin.informasi.create'))
+                ->assertSessionHasErrors('lampiran');
+        }
+
+        $this->assertDatabaseCount('informasis', 0);
+    }
+
+    public function test_updating_information_rejects_multiple_attachment_types(): void
+    {
+        $gambar = UploadedFile::fake()->image('edukasi.jpg');
+        $gambarPath = $gambar->store('informasi', 'public');
+        $informasi = Informasi::create([
+            'judul' => 'Edukasi',
+            'konten' => 'Isi.',
+            'status' => 'draf',
+            'tanggal_publish' => today(),
+            'gambar' => $gambarPath,
+        ]);
+
+        $this->from(route('admin.informasi.edit', $informasi))->put(route('admin.informasi.update', $informasi), [
+            'judul' => $informasi->judul,
+            'konten' => $informasi->konten,
+            'status' => $informasi->status,
+            'tanggal_publish' => today()->toDateString(),
+            'video' => UploadedFile::fake()->create('edukasi.mp4', 100, 'video/mp4'),
+            'video_url' => 'https://youtu.be/abcdefghijk',
+        ])->assertRedirect(route('admin.informasi.edit', $informasi))
+            ->assertSessionHasErrors('lampiran');
+
+        $this->assertSame($gambarPath, $informasi->fresh()->gambar);
+        Storage::disk('public')->assertExists($gambarPath);
+    }
+
+    public function test_updating_information_replaces_the_existing_attachment_type(): void
+    {
+        $gambar = UploadedFile::fake()->image('edukasi.jpg');
+        $gambarPath = $gambar->store('informasi', 'public');
+        $informasi = Informasi::create([
+            'judul' => 'Edukasi',
+            'konten' => 'Isi.',
+            'status' => 'draf',
+            'tanggal_publish' => today(),
+            'gambar' => $gambarPath,
+        ]);
+
+        $this->put(route('admin.informasi.update', $informasi), [
+            'judul' => $informasi->judul,
+            'konten' => $informasi->konten,
+            'status' => $informasi->status,
+            'tanggal_publish' => today()->toDateString(),
+            'video' => UploadedFile::fake()->create('edukasi.mp4', 100, 'video/mp4'),
+        ])->assertRedirect(route('admin.informasi.index'))->assertSessionHasNoErrors();
+
+        $updated = $informasi->fresh();
+        $this->assertNull($updated->gambar);
+        $this->assertNull($updated->video_url);
+        $this->assertStringStartsWith('informasi/videos/', $updated->video_path);
+        Storage::disk('public')->assertMissing($gambarPath);
+        Storage::disk('public')->assertExists($updated->video_path);
     }
 
     public function test_supported_video_links_are_embedded_instead_of_showing_unavailable(): void
