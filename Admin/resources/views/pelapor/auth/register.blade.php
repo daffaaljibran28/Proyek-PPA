@@ -108,7 +108,7 @@
                     <!-- Nomor HP -->
                     <div>
                         <label for="no_hp" class="mb-1.5 block text-sm font-semibold text-brand-text">Nomor HP</label>
-                        <input id="no_hp" name="no_hp" type="tel" inputmode="numeric" value="{{ old('no_hp') }}" autocomplete="tel" required 
+                        <input id="no_hp" name="no_hp" type="tel" inputmode="numeric" maxlength="13" value="{{ old('no_hp') }}" autocomplete="tel" required
                             placeholder="08xxxxxxxxxx"
                             class="w-full rounded-xl border border-brand-border bg-white px-4 py-3 text-sm text-slate-700 outline-none focus:border-brand-header focus:ring-2 focus:ring-rose-100 transition-all placeholder-slate-400">
                         @error('no_hp')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror
@@ -183,6 +183,20 @@
 
     <!-- Script JavaScript untuk Toggle Password -->
     <script>
+    const nameInput = document.getElementById('name');
+    const nikInput = document.getElementById('nik');
+    const phoneInput = document.getElementById('no_hp');
+
+    nameInput.addEventListener('input', () => {
+        nameInput.value = nameInput.value.replace(/[0-9]/g, '');
+    });
+
+    [nikInput, phoneInput].forEach(input => {
+        input.addEventListener('input', () => {
+            input.value = input.value.replace(/[^0-9]/g, '');
+        });
+    });
+
     function togglePassword(fieldId, iconId) {
         const input = document.getElementById(fieldId);
         const icon = document.getElementById(iconId);

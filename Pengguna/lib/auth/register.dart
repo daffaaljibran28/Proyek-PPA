@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:ppa_flutter/theme.dart';
@@ -200,25 +201,6 @@ class _RegisterState extends State<Register> {
 
   Future<void> _daftar() async {
     if (!_validasi()) {
-      final errorPesan = _errNama ??
-          _errNik ??
-          _errTanggal ??
-          _errAlamat ??
-          _errEmail ??
-          _errNoHp ??
-          _errPassword ??
-          _errKonfirmasi ??
-          'Mohon periksa kembali data pendaftaran Anda.';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            errorPesan,
-            style: GoogleFonts.plusJakartaSans(),
-          ),
-          backgroundColor: Colors.red,
-          duration: const Duration(seconds: 3),
-        ),
-      );
       return;
     }
 
@@ -349,6 +331,7 @@ class _RegisterState extends State<Register> {
     String? errorText,
     VoidCallback? onChanged,
     TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
     bool obscureText = false,
     Widget? suffixIcon,
     VoidCallback? onTap,
@@ -370,6 +353,7 @@ class _RegisterState extends State<Register> {
         TextField(
           controller: controller,
           keyboardType: keyboardType,
+          inputFormatters: inputFormatters,
           obscureText: obscureText,
           onTap: onTap,
           readOnly: onTap != null,
@@ -555,6 +539,9 @@ class _RegisterState extends State<Register> {
                       hint: 'Masukkan nama lengkap',
                       icon: Icons.person_outline,
                       controller: _namaController,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.deny(RegExp(r'[0-9]')),
+                      ],
                       errorText: _errNama,
                       onChanged: () => _errNama = null,
                     ),
@@ -565,6 +552,10 @@ class _RegisterState extends State<Register> {
                       icon: Icons.credit_card_outlined,
                       controller: _nikController,
                       keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(16),
+                      ],
                       errorText: _errNik,
                       onChanged: () => _errNik = null,
                     ),
@@ -608,6 +599,10 @@ class _RegisterState extends State<Register> {
                       icon: Icons.phone_outlined,
                       controller: _noHpController,
                       keyboardType: TextInputType.phone,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(13),
+                      ],
                       errorText: _errNoHp,
                       onChanged: () => _errNoHp = null,
                     ),
