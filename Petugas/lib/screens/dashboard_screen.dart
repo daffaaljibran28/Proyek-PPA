@@ -446,61 +446,106 @@ class _DashboardHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFFF719B), Color(0xFFFF3F78)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return ClipPath(
+      clipper: _DashboardHeaderWaveClipper(),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFFFF719B),
+              Color(0xFFE0245E),
+            ],
+          ),
         ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(26)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.volunteer_activism,
-              color: AppTheme.primaryPink,
-              size: 27,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'SAPA',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    height: 1.1,
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
                   ),
-                ),
-                Text(
-                  'Sistem Pelaporan Aman · Petugas',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.white.withAlpha(225)),
-                ),
-              ],
+                ],
+              ),
+              child: Image.asset(
+                'assets/images/logo.png',
+                fit: BoxFit.contain,
+              ),
             ),
-          ),
-          UnreadCountBell(
-            unreadCountListenable: unreadCountListenable,
-            onPressed: onNotifications,
-          ),
-        ],
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'SAPA',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                  Text(
+                    'Sistem Pelaporan Aman · Petugas',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 9,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            UnreadCountBell(
+              unreadCountListenable: unreadCountListenable,
+              onPressed: onNotifications,
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _DashboardHeaderWaveClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    path.lineTo(0, size.height - 16);
+    path.quadraticBezierTo(
+      size.width * 0.25,
+      size.height + 4,
+      size.width * 0.5,
+      size.height - 10,
+    );
+    path.quadraticBezierTo(
+      size.width * 0.75,
+      size.height - 24,
+      size.width,
+      size.height - 10,
+    );
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(CustomClipper<Path> oldClipper) => false;
 }
 
 class _DashboardContent extends StatelessWidget {
@@ -667,20 +712,16 @@ _DashboardLastReport? _parseDashboardLastReport(Object? value) {
   }
 
   final canAccess = data['dapat_diakses'];
-  final transferred = data['dialihkan'];
-  final isInaccessible = canAccess == false || transferred == true;
-  if (isInaccessible) {
+  if (canAccess == false) {
     return _DashboardLastReport(
       reportId: _optionalReportId(data['id_laporan']),
       reportNumber: _optionalSummaryText(data['nomor_laporan']),
       category: _optionalSummaryText(data['kategori']),
       isInaccessible: true,
-      isTransferred: transferred == true,
     );
   }
 
-  if ((canAccess != null && canAccess is! bool) ||
-      (transferred != null && transferred is! bool)) {
+  if (canAccess != null && canAccess is! bool) {
     return const _DashboardLastReport.unavailable();
   }
 
@@ -715,7 +756,6 @@ class _DashboardLastReport {
     this.category,
     this.status,
     required this.isInaccessible,
-    required this.isTransferred,
   }) : isMalformed = false;
 
   const _DashboardLastReport.unavailable()
@@ -724,7 +764,6 @@ class _DashboardLastReport {
       category = null,
       status = null,
       isInaccessible = true,
-      isTransferred = false,
       isMalformed = true;
 
   factory _DashboardLastReport.fromReport(Laporan report) {
@@ -734,7 +773,6 @@ class _DashboardLastReport {
       category: report.kategori,
       status: report.statusPenanganan,
       isInaccessible: false,
-      isTransferred: false,
     );
   }
 
@@ -743,7 +781,6 @@ class _DashboardLastReport {
   final String? category;
   final String? status;
   final bool isInaccessible;
-  final bool isTransferred;
   final bool isMalformed;
 
   bool get canOpen => !isInaccessible && !isMalformed && reportId != null;
@@ -811,9 +848,7 @@ class _HandledReportCard extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          report.isTransferred
-                              ? 'Laporan telah dialihkan kepada Petugas lain.'
-                              : 'Detail laporan tidak tersedia untuk akun Anda.',
+                          'Detail laporan tidak tersedia untuk akun Anda.',
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: AppTheme.textGrey),
                         ),
@@ -896,7 +931,7 @@ class _DashboardNavigation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 76,
+      height: 68,
       decoration: const BoxDecoration(
         color: AppTheme.headerPink,
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
@@ -946,7 +981,7 @@ class _NavigationItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? Colors.white : Colors.white.withAlpha(175);
+    final color = selected ? Colors.white : Colors.white.withAlpha(153);
 
     return InkWell(
       onTap: onTap,
@@ -956,8 +991,8 @@ class _NavigationItem extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 25),
-            const SizedBox(height: 3),
+            Icon(icon, color: color, size: 26),
+            const SizedBox(height: 2),
             Text(
               label,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(

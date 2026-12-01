@@ -48,7 +48,7 @@ class ChatService
         $pengguna = $this->penggunaFor($report);
         $petugas = $this->petugasFor($report);
         $viewerRole = strtolower((string) $viewer->role);
-        $counterpart = in_array($viewerRole, [self::ROLE_PETUGAS, 'admin'], true) ? $pengguna : $petugas;
+        $counterpart = $viewerRole === self::ROLE_PETUGAS ? $pengguna : $petugas;
 
         return [
             'chat_id' => (string) $report->id_laporan,
@@ -171,13 +171,16 @@ class ChatService
                 ->find($reportId),
             self::ROLE_PETUGAS => Laporan::query()
                 ->where('assigned_petugas_id', $viewer->id)
-                ->whereIn('status_penanganan', self::VISIBLE_STATUSES)
                 ->find($reportId),
-            'admin' => Laporan::query()->find($reportId),
             default => null,
         };
 
         abort_if($report === null, 404, 'Laporan tidak ditemukan.');
+        abort_unless(
+            in_array($report->status_penanganan, self::VISIBLE_STATUSES, true),
+            403,
+            'Chat laporan belum tersedia untuk status ini.'
+        );
 
         return $report;
     }
@@ -231,10 +234,6 @@ class ChatService
 
         if ($petugas !== null) {
             $participants[] = self::uid($petugas);
-        }
-
-        if ($viewer !== null && $viewer->isAdmin()) {
-            $participants[] = self::uid($viewer);
         }
 
         return [

@@ -5,8 +5,6 @@ class PetugasNotification {
     required this.reportId,
     this.reportNumber,
     this.assignedAt,
-    this.recipientContext,
-    this.transferredAt,
     this.readAt,
     this.createdAt,
   });
@@ -16,8 +14,6 @@ class PetugasNotification {
   final int reportId;
   final String? reportNumber;
   final String? assignedAt;
-  final String? recipientContext;
-  final String? transferredAt;
   final String? readAt;
   final String? createdAt;
 
@@ -28,7 +24,7 @@ class PetugasNotification {
     }
 
     final event = _requiredString(json['event'], 'event');
-    if (event != 'initial_assignment' && event != 'assignment_transferred') {
+    if (event != 'initial_assignment') {
       throw const FormatException('Jenis notifikasi tidak didukung.');
     }
 
@@ -38,14 +34,6 @@ class PetugasNotification {
       reportId: _requiredInt(json['report_id'], 'report_id'),
       reportNumber: _optionalString(json['report_number'], 'report_number'),
       assignedAt: _optionalString(json['assigned_at'], 'assigned_at'),
-      recipientContext: _optionalString(
-        json['recipient_context'],
-        'recipient_context',
-      ),
-      transferredAt: _optionalString(
-        json['transferred_at'],
-        'transferred_at',
-      ),
       readAt: _optionalString(json['read_at'], 'read_at'),
       createdAt: _optionalString(json['created_at'], 'created_at'),
     );
@@ -58,8 +46,6 @@ class PetugasNotification {
       reportId: reportId,
       reportNumber: reportNumber,
       assignedAt: assignedAt,
-      recipientContext: recipientContext,
-      transferredAt: transferredAt,
       readAt: value,
       createdAt: createdAt,
     );

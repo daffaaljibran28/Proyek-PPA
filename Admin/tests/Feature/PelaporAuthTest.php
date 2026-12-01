@@ -375,7 +375,7 @@ class PelaporAuthTest extends TestCase
         $this->assertDatabaseHas('laporan', ['id_laporan' => $laporan->id_laporan]);
     }
 
-    public function test_admin_can_publish_a_status_message_that_only_the_report_owner_sees(): void
+    public function test_admin_can_update_processing_status_without_exposing_internal_notes(): void
     {
         $admin = User::create([
             'name' => 'Admin SAPA',
@@ -403,22 +403,24 @@ class PelaporAuthTest extends TestCase
             'status_penanganan' => 'Sedang Diproses',
             'assigned_petugas_id' => $petugas->id,
             'catatan_admin' => 'Catatan internal rahasia',
-            'pesan_pelapor' => 'Petugas akan menghubungi Anda.',
         ])->assertRedirect('/laporan');
 
         $this->assertDatabaseHas('laporan', [
             'id_laporan' => $laporan->id_laporan,
             'status_penanganan' => 'Sedang Diproses',
             'assigned_petugas_id' => $petugas->id,
+            'catatan_admin' => 'Catatan internal rahasia',
         ]);
 
         $this->actingAs($user)->get('/pelapor/pengaduan/' . $laporan->id_laporan)
-            ->assertSee('Petugas akan menghubungi Anda.')
+            ->assertSee('Sedang Diproses')
             ->assertDontSee('Catatan internal rahasia');
         $this->actingAs($user)->get('/pelapor/home')->assertSee('Sedang Diproses');
 
         $otherUser = $this->createPelapor('penerima-lain@example.com');
-        $this->actingAs($otherUser)->get('/pelapor/home')->assertDontSee('Petugas akan menghubungi Anda.');
+        $this->actingAs($otherUser)
+            ->get('/pelapor/pengaduan/' . $laporan->id_laporan)
+            ->assertNotFound();
     }
 
     public function test_status_filter_only_returns_the_current_users_matching_reports(): void
@@ -510,7 +512,6 @@ class PelaporAuthTest extends TestCase
             ->assertDontSee('<option value="Diproses">', false);
         $response = $this->actingAs($admin)->put('/laporan/' . $active->id_laporan . '/status', [
             'status_penanganan' => 'Selesai',
-            'pesan_pelapor' => 'Laporan telah selesai ditangani.',
         ])->assertSessionHasErrors('status_penanganan');
 
         $response->assertRedirect();
@@ -535,10 +536,9 @@ class PelaporAuthTest extends TestCase
             'nama_pelapor' => $user->name,
             'kategori' => 'Kekerasan terhadap Anak',
             'status_penanganan' => 'Ditolak',
-            'pesan_pelapor' => 'Alasan penolakan yang dapat dibaca pengguna.',
             'riwayat_status' => [[
                 'status' => 'Ditolak',
-                'pesan' => 'Alasan penolakan yang dapat dibaca pengguna.',
+                'pesan' => null,
                 'pada' => '2026-10-01T10:00:00+00:00',
                 'oleh' => 'Admin SAPA',
             ]],
@@ -546,8 +546,8 @@ class PelaporAuthTest extends TestCase
 
         $this->actingAs($user)->get('/pelapor/pengaduan/' . $ditolak->id_laporan)
             ->assertOk()
-            ->assertSee('Ditolak')
-            ->assertSee('Alasan penolakan yang dapat dibaca pengguna.');
+            ->assertSee('Ditolak');
+        $this->assertSame('Ditolak', $ditolak->riwayat_status[0]['status']);
         $this->actingAs($user)->get('/pelapor/pengaduan/' . $ditolak->id_laporan . '/edit')
             ->assertRedirect('/pelapor/pengaduan/' . $ditolak->id_laporan);
         $this->actingAs($user)->get('/pelapor/pengaduan')->assertSee('Buat Pengaduan');
@@ -566,7 +566,7 @@ class PelaporAuthTest extends TestCase
         $this->assertDatabaseCount('laporan', 2);
     }
 
-    public function test_admin_report_list_displays_each_status_and_filters_legacy_processing_status(): void
+    public function test_admin_report_list_displays_each_status_and_filters_statuses_separately(): void
     {
         $admin = User::create([
             'name' => 'Admin SAPA',

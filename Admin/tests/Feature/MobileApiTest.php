@@ -124,10 +124,9 @@ class MobileApiTest extends TestCase
             'assigned_petugas_id' => $petugas->id,
             'catatan_admin' => 'Petugas sedang menindaklanjuti.',
             'catatan_petugas' => 'Catatan internal Petugas yang rahasia.',
-            'pesan_pelapor' => 'Petugas sedang meninjau laporan Anda.',
             'riwayat_status' => json_encode([[
                 'status' => 'Sedang Diproses',
-                'pesan' => 'Petugas sedang meninjau laporan Anda.',
+                'pesan' => 'Pesan historis yang tidak menjadi sumber notifikasi.',
                 'pada' => now()->toIso8601String(),
                 'oleh' => 'Petugas',
                 'catatan_internal' => 'Field internal pada riwayat.',
@@ -146,7 +145,10 @@ class MobileApiTest extends TestCase
             ->assertJsonMissingPath('data.0.catatan_petugas')
             ->assertJsonMissingPath('data.0.catatan_admin')
             ->assertJsonPath('data.0.riwayat_status.0.status', 'Sedang Diproses')
-            ->assertJsonPath('data.0.riwayat_status.0.pesan', 'Petugas sedang meninjau laporan Anda.')
+            ->assertJsonPath(
+                'data.0.riwayat_status.0.pesan',
+                'Pesan historis yang tidak menjadi sumber notifikasi.'
+            )
             ->assertJsonMissingPath('data.0.riwayat_status.0.catatan_internal')
             ->assertJsonMissingPath('data.0.riwayat_status.0.assigned_petugas_id');
         $reportList->assertDontSee('Catatan internal Petugas yang rahasia.');
@@ -167,41 +169,43 @@ class MobileApiTest extends TestCase
             ->assertJsonCount(0, 'data');
     }
 
-    public function test_admin_message_is_shown_for_a_report_that_is_still_waiting(): void
+    public function test_notification_message_uses_status_instead_of_historical_message(): void
     {
         $owner = $this->createUser('message-owner@example.test');
-        $admin = User::create([
-            'name' => 'Admin SAPA',
-            'email' => 'message-admin@example.test',
-            'password' => Hash::make('Password123!'),
-            'role' => 'admin',
-        ]);
         $report = Laporan::create([
             'id_pengguna' => $owner->id,
             'kategori' => 'Kekerasan',
-            'status_penanganan' => 'Menunggu Verifikasi',
+            'status_penanganan' => 'Sedang Diproses',
+            'riwayat_status' => [[
+                'status' => 'Sedang Diproses',
+                'pesan' => 'Pesan historis lama.',
+                'pada' => now()->toIso8601String(),
+                'oleh' => 'Petugas',
+            ]],
         ]);
         $token = $owner->createToken('flutter-app')->plainTextToken;
 
-        $this->actingAs($admin)->put("/laporan/{$report->id_laporan}/status", [
-            'status_penanganan' => 'Menunggu Verifikasi',
-            'pesan_pelapor' => 'apa lu',
-        ])->assertRedirect('/laporan');
+        $this->withToken($token)->getJson("/api/notifikasi/{$owner->id}")
+            ->assertOk()
+            ->assertJsonPath('data.0.status_penanganan', 'Sedang Diproses')
+            ->assertJsonPath('data.0.pesan', 'Petugas sedang meninjau laporan Anda.')
+            ->assertJsonMissingPath('data.0.riwayat_status');
 
         $this->assertDatabaseHas('laporan', [
             'id_laporan' => $report->id_laporan,
-            'pesan_pelapor' => 'apa lu',
+            'status_penanganan' => 'Sedang Diproses',
         ]);
+        $this->assertSame(
+            'Pesan historis lama.',
+            $report->fresh()->riwayat_status[0]['pesan']
+        );
 
-        Laporan::where('id_laporan', $report->id_laporan)->update([
-            'pesan_pelapor' => null,
-        ]);
-        Auth::forgetGuards();
+        Laporan::where('id_laporan', $report->id_laporan)
+            ->update(['status_penanganan' => 'Diproses']);
         $this->withToken($token)->getJson("/api/notifikasi/{$owner->id}")
             ->assertOk()
-            ->assertJsonPath('data.0.pesan', 'apa lu')
-            ->assertJsonMissing(['pesan' => 'null'])
-            ->assertJsonMissingPath('data.0.riwayat_status');
+            ->assertJsonPath('data.0.status_penanganan', 'Diproses')
+            ->assertJsonPath('data.0.pesan', 'Laporan Anda sedang ditindaklanjuti oleh petugas.');
     }
 
     public function test_mobile_owner_can_load_private_evidence_but_other_users_cannot(): void

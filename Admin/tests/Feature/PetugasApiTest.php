@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\Laporan;
 use App\Models\User;
-use App\Notifications\PengalihanPetugasNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Notifications\DatabaseNotification;
@@ -34,15 +33,15 @@ class PetugasApiTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('data.role', 'petugas')
             ->assertJsonPath('data.id', $petugas->id)
-            ->assertJsonStructure(['data' => ['id', 'name', 'email', 'role', 'token']])
+            ->assertJsonPath('data.no_id_card', $petugas->no_id_card)
+            ->assertJsonStructure(['data' => ['id', 'name', 'email', 'no_id_card', 'role', 'token']])
             ->assertJsonMissingPath('data.nik')
             ->assertJsonMissingPath('data.alamat')
             ->assertJsonMissingPath('data.tanggal_lahir')
-            ->assertJsonMissingPath('data.no_id_card')
             ->assertJsonMissingPath('data.password')
             ->assertJsonMissingPath('data.remember_token');
         $this->assertSame(
-            ['id', 'name', 'email', 'role', 'token'],
+            ['id', 'name', 'email', 'no_id_card', 'role', 'token'],
             array_keys($loginResponse->json('data'))
         );
 
@@ -67,6 +66,104 @@ class PetugasApiTest extends TestCase
             'role' => 'petugas',
         ])->assertCreated()
             ->assertJsonPath('data.role', 'pengguna');
+    }
+
+    public function test_active_petugas_can_change_own_password_with_current_password(): void
+    {
+        $petugas = $this->createUser('password-owner@example.test', 'petugas');
+        $otherPetugas = $this->createUser('password-other@example.test', 'petugas');
+        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
+        $newPassword = 'NewPassword123!';
+
+        $this->withToken($token)->putJson('/api/petugas/password', [
+            'user_id' => $otherPetugas->id,
+            'password_lama' => 'Password123!',
+            'password_baru' => $newPassword,
+            'password_baru_confirmation' => $newPassword,
+        ])->assertOk()->assertExactJson([
+            'status' => 'success',
+            'message' => 'Password berhasil diubah.',
+        ]);
+
+        $this->assertTrue(Hash::check($newPassword, $petugas->fresh()->password));
+        $this->assertFalse(Hash::check('Password123!', $petugas->fresh()->password));
+        $this->assertTrue(Hash::check('Password123!', $otherPetugas->fresh()->password));
+    }
+
+    public function test_petugas_password_change_rejects_an_incorrect_current_password(): void
+    {
+        $petugas = $this->createUser('password-wrong-current@example.test', 'petugas');
+        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
+
+        $this->withToken($token)->putJson('/api/petugas/password', [
+            'password_lama' => 'WrongPassword123!',
+            'password_baru' => 'NewPassword123!',
+            'password_baru_confirmation' => 'NewPassword123!',
+        ])->assertUnprocessable()
+            ->assertJsonPath('message', 'Password lama tidak sesuai.');
+
+        $this->assertTrue(Hash::check('Password123!', $petugas->fresh()->password));
+    }
+
+    public function test_petugas_password_change_rejects_a_new_password_shorter_than_eight_characters(): void
+    {
+        $petugas = $this->createUser('password-short@example.test', 'petugas');
+        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
+
+        $this->withToken($token)->putJson('/api/petugas/password', [
+            'password_lama' => 'Password123!',
+            'password_baru' => 'short7!',
+            'password_baru_confirmation' => 'short7!',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('password_baru');
+
+        $this->assertTrue(Hash::check('Password123!', $petugas->fresh()->password));
+    }
+
+    public function test_petugas_password_change_rejects_a_mismatched_confirmation(): void
+    {
+        $petugas = $this->createUser('password-confirmation@example.test', 'petugas');
+        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
+
+        $this->withToken($token)->putJson('/api/petugas/password', [
+            'password_lama' => 'Password123!',
+            'password_baru' => 'NewPassword123!',
+            'password_baru_confirmation' => 'DifferentPassword123!',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('password_baru');
+
+        $this->assertTrue(Hash::check('Password123!', $petugas->fresh()->password));
+    }
+
+    public function test_only_authenticated_active_petugas_can_change_a_password(): void
+    {
+        $pengguna = $this->createUser('password-role-user@example.test');
+        $inactivePetugas = $this->createUser(
+            'password-inactive-petugas@example.test',
+            'petugas',
+            false
+        );
+        $passwordRequest = [
+            'password_lama' => 'Password123!',
+            'password_baru' => 'NewPassword123!',
+            'password_baru_confirmation' => 'NewPassword123!',
+        ];
+
+        $this->putJson('/api/petugas/password', $passwordRequest)
+            ->assertUnauthorized();
+
+        $this->resetAuthGuard();
+        $this->withToken($pengguna->createToken('flutter-app')->plainTextToken)
+            ->putJson('/api/petugas/password', $passwordRequest)
+            ->assertForbidden();
+
+        $this->resetAuthGuard();
+        $this->withToken($inactivePetugas->createToken('flutter-petugas')->plainTextToken)
+            ->putJson('/api/petugas/password', $passwordRequest)
+            ->assertForbidden();
+
+        $this->assertTrue(Hash::check('Password123!', $pengguna->fresh()->password));
+        $this->assertTrue(Hash::check('Password123!', $inactivePetugas->fresh()->password));
     }
 
     public function test_petugas_can_login_on_multiple_devices_without_revoking_previous_tokens(): void
@@ -133,10 +230,8 @@ class PetugasApiTest extends TestCase
         $unread = $this->createInitialAssignmentNotification($petugas, 101);
         $read = $this->createInitialAssignmentNotification($petugas, 102);
         $read->markAsRead();
-        $transferred = $this->createTransferredAssignmentNotification($petugas, 104, 'transferred');
         $otherEventId = $this->insertNotificationWithEvent($petugas, 'other_event');
         $otherPetugasNotification = $this->createInitialAssignmentNotification($otherPetugas, 103);
-        $received = $this->createTransferredAssignmentNotification($otherPetugas, 103, 'received');
 
         $this->resetAuthGuard();
         $response = $this->withToken($token)
@@ -145,19 +240,18 @@ class PetugasApiTest extends TestCase
             ->assertJsonPath('status', 'success')
             ->assertJsonPath('pagination.per_page', 15)
             ->assertJsonPath('pagination.current_page', 1)
-            ->assertJsonPath('pagination.total', 3)
+            ->assertJsonPath('pagination.total', 2)
             ->assertJsonPath('pagination.last_page', 1)
             ->assertJsonPath('pagination.has_more', false);
 
         $items = $response->json('data');
-        $this->assertCount(3, $items);
+        $this->assertCount(2, $items);
         $this->assertEqualsCanonicalizing(
-            [$unread->id, $read->id, $transferred->id],
+            [$unread->id, $read->id],
             array_column($items, 'id')
         );
         $this->assertNotContains($otherEventId, array_column($items, 'id'));
         $this->assertNotContains($otherPetugasNotification->id, array_column($items, 'id'));
-        $this->assertNotContains($received->id, array_column($items, 'id'));
         foreach ($items as $item) {
             $this->assertSame(
                 [
@@ -166,8 +260,6 @@ class PetugasApiTest extends TestCase
                     'report_id',
                     'report_number',
                     'assigned_at',
-                    'transferred_at',
-                    'recipient_context',
                     'read_at',
                     'created_at',
                 ],
@@ -176,8 +268,6 @@ class PetugasApiTest extends TestCase
         }
         $itemsById = collect($items)->keyBy('id');
         $this->assertSame('initial_assignment', $itemsById[$unread->id]['event']);
-        $this->assertSame('assignment_transferred', $itemsById[$transferred->id]['event']);
-        $this->assertSame('transferred', $itemsById[$transferred->id]['recipient_context']);
         $this->assertNull($itemsById[$unread->id]['read_at']);
         $this->assertNotNull($itemsById[$read->id]['read_at']);
         $this->assertSame(101, $itemsById[$unread->id]['report_id']);
@@ -189,15 +279,12 @@ class PetugasApiTest extends TestCase
         $otherResponse = $this->withToken($otherToken)
             ->getJson('/api/petugas/notifikasi')
             ->assertOk()
-            ->assertJsonPath('pagination.total', 2);
+            ->assertJsonPath('pagination.total', 1);
         $otherItems = $otherResponse->json('data');
         $this->assertEqualsCanonicalizing(
-            [$otherPetugasNotification->id, $received->id],
+            [$otherPetugasNotification->id],
             array_column($otherItems, 'id')
         );
-        $receivedItem = collect($otherItems)->firstWhere('id', $received->id);
-        $this->assertSame('assignment_transferred', $receivedItem['event']);
-        $this->assertSame('received', $receivedItem['recipient_context']);
     }
 
     public function test_petugas_notification_list_paginates_fifteen_items_with_metadata(): void
@@ -237,7 +324,7 @@ class PetugasApiTest extends TestCase
         $this->assertCount(16, array_unique($allIds));
     }
 
-    public function test_petugas_unread_count_includes_own_unread_assignment_and_transfer_notifications(): void
+    public function test_petugas_unread_count_includes_own_unread_assignment_notifications(): void
     {
         $petugas = $this->createUser('notifications-count-owner@example.test', 'petugas');
         $otherPetugas = $this->createUser('notifications-count-other@example.test', 'petugas');
@@ -245,9 +332,9 @@ class PetugasApiTest extends TestCase
         $this->createInitialAssignmentNotification($petugas, 201);
         $read = $this->createInitialAssignmentNotification($petugas, 202);
         $read->markAsRead();
-        $this->createTransferredAssignmentNotification($petugas, 203, 'received');
+        $this->createInitialAssignmentNotification($petugas, 203);
         $this->insertNotificationWithEvent($petugas, 'other_event');
-        $this->createTransferredAssignmentNotification($otherPetugas, 204, 'transferred');
+        $this->createInitialAssignmentNotification($otherPetugas, 204);
 
         $this->resetAuthGuard();
         $this->withToken($token)
@@ -261,13 +348,10 @@ class PetugasApiTest extends TestCase
     {
         $petugas = $this->createUser('notifications-read-owner@example.test', 'petugas');
         $token = $petugas->createToken('flutter-petugas')->plainTextToken;
-        $transferred = $this->createTransferredAssignmentNotification($petugas, 303, 'transferred');
-        $this->assertSame('assignment_transferred', $transferred->data['event']);
-        $this->assertSame('transferred', $transferred->data['recipient_context']);
         $notifications = [
             $this->createInitialAssignmentNotification($petugas, 301),
-            $this->createTransferredAssignmentNotification($petugas, 302, 'received'),
-            $transferred,
+            $this->createInitialAssignmentNotification($petugas, 302),
+            $this->createInitialAssignmentNotification($petugas, 303),
         ];
 
         foreach ($notifications as $notification) {
@@ -295,11 +379,7 @@ class PetugasApiTest extends TestCase
         $petugas = $this->createUser('notifications-read-attacker@example.test', 'petugas');
         $otherPetugas = $this->createUser('notifications-read-victim@example.test', 'petugas');
         $token = $petugas->createToken('flutter-petugas')->plainTextToken;
-        $notification = $this->createTransferredAssignmentNotification(
-            $otherPetugas,
-            401,
-            'transferred'
-        );
+        $notification = $this->createInitialAssignmentNotification($otherPetugas, 401);
 
         $this->resetAuthGuard();
         $this->withToken($token)
@@ -385,7 +465,7 @@ class PetugasApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.catatan_admin', 'Catatan internal Admin.')
             ->assertJsonPath('data.catatan_petugas', 'Catatan internal Petugas.')
-            ->assertJsonPath('data.pesan_pelapor', 'Pesan untuk Pelapor.')
+            ->assertJsonMissingPath('data.pesan_pelapor')
             ->assertJsonMissingPath('data.id_pengguna')
             ->assertJsonMissingPath('data.assigned_petugas_id');
 
@@ -453,7 +533,7 @@ class PetugasApiTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_petugas_appends_internal_notes_and_records_only_public_history(): void
+    public function test_petugas_appends_internal_notes_and_records_status_history_without_internal_notes(): void
     {
         $petugas = $this->createUser('notes-petugas@example.test', 'petugas');
         $pelapor = $this->createUser('notes-pelapor@example.test');
@@ -477,7 +557,6 @@ class PetugasApiTest extends TestCase
         $this->withToken($token)->patchJson("/api/petugas/laporan/{$report->id_laporan}/penanganan", [
             'status_penanganan' => 'Diproses',
             'catatan_petugas' => 'Catatan lanjutan internal.',
-            'pesan_pelapor' => 'Petugas mulai menangani laporan Anda.',
             'assigned_petugas_id' => $attacker->id,
             'id_pengguna' => $attacker->id,
             'catatan_admin' => 'Catatan Admin palsu dari Petugas.',
@@ -485,7 +564,8 @@ class PetugasApiTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('data.status_penanganan', 'Diproses')
             ->assertJsonPath('data.catatan_admin', 'Catatan Admin tetap internal.')
-            ->assertJsonPath('data.pesan_pelapor', 'Petugas mulai menangani laporan Anda.')
+            ->assertJsonMissingPath('data.pesan_pelapor')
+            ->assertJsonPath('data.riwayat_status.1.pesan', null)
             ->assertJsonMissingPath('data.assigned_petugas_id');
 
         $report->refresh();
@@ -495,9 +575,8 @@ class PetugasApiTest extends TestCase
         $this->assertSame($pelapor->id, $report->id_pengguna);
         $this->assertSame('Catatan Admin tetap internal.', $report->catatan_admin);
         $this->assertNotSame('NOMOR-MANIPULASI', $report->nomor_laporan);
-        $this->assertSame('Petugas mulai menangani laporan Anda.', $report->pesan_pelapor);
         $this->assertSame('Diproses', $report->riwayat_status[1]['status']);
-        $this->assertSame('Petugas mulai menangani laporan Anda.', $report->riwayat_status[1]['pesan']);
+        $this->assertNull($report->riwayat_status[1]['pesan']);
         $this->assertArrayNotHasKey('catatan_petugas', $report->riwayat_status[1]);
         $period = DB::table('masa_penugasan_petugas')
             ->where('laporan_id', $report->id_laporan)
@@ -516,7 +595,7 @@ class PetugasApiTest extends TestCase
         $response = $this->withToken($pelapor->createToken('flutter-app')->plainTextToken)
             ->getJson('/api/riwayat')
             ->assertOk()
-            ->assertJsonPath('data.0.pesan_pelapor', 'Petugas mulai menangani laporan Anda.')
+            ->assertJsonPath('data.0.riwayat_status.1.pesan', null)
             ->assertJsonMissingPath('data.0.catatan_petugas')
             ->assertJsonMissingPath('data.0.catatan_admin')
             ->assertJsonMissingPath('data.0.assigned_petugas_id')
@@ -586,14 +665,14 @@ class PetugasApiTest extends TestCase
         ]);
     }
 
-    public function test_internal_note_or_reporter_message_updates_activity_without_status_change(): void
+    public function test_internal_notes_update_activity_without_status_change(): void
     {
         $petugas = $this->createUser('handling-notes-petugas@example.test', 'petugas');
         $token = $petugas->createToken('flutter-petugas')->plainTextToken;
         $noteReport = $this->createReport($petugas, ['status_penanganan' => 'Diproses']);
-        $messageReport = $this->createReport($petugas);
+        $secondNoteReport = $this->createReport($petugas);
         $this->createAssignmentPeriod($noteReport, $petugas);
-        $this->createAssignmentPeriod($messageReport, $petugas);
+        $this->createAssignmentPeriod($secondNoteReport, $petugas);
 
         $this->withToken($token)->patchJson(
             "/api/petugas/laporan/{$noteReport->id_laporan}/penanganan",
@@ -603,8 +682,8 @@ class PetugasApiTest extends TestCase
 
         $this->resetAuthGuard();
         $this->withToken($token)->patchJson(
-            "/api/petugas/laporan/{$messageReport->id_laporan}/penanganan",
-            ['pesan_pelapor' => 'Kami mulai menindaklanjuti laporan.']
+            "/api/petugas/laporan/{$secondNoteReport->id_laporan}/penanganan",
+            ['catatan_petugas' => 'Catatan kedua Petugas.']
         )->assertOk()
             ->assertJsonPath('data.status_penanganan', 'Sedang Diproses');
 
@@ -612,10 +691,13 @@ class PetugasApiTest extends TestCase
             ->where('laporan_id', $noteReport->id_laporan)
             ->value('waktu_aktivitas_terakhir'));
         $this->assertNotNull(DB::table('masa_penugasan_petugas')
-            ->where('laporan_id', $messageReport->id_laporan)
+            ->where('laporan_id', $secondNoteReport->id_laporan)
             ->value('waktu_aktivitas_terakhir'));
         $this->assertSame('Diproses', $noteReport->fresh()->status_penanganan);
-        $this->assertSame('Sedang Diproses', $messageReport->fresh()->status_penanganan);
+        $this->assertSame(
+            'Sedang Diproses',
+            $secondNoteReport->fresh()->status_penanganan
+        );
     }
 
     public function test_completion_transition_updates_latest_activity_time(): void
@@ -713,7 +795,7 @@ class PetugasApiTest extends TestCase
         );
     }
 
-    public function test_unchanged_reporter_message_does_not_update_activity_but_changed_message_does(): void
+    public function test_legacy_reporter_message_payload_is_rejected_without_updating_activity_or_history(): void
     {
         $petugas = $this->createUser('handling-message-change-petugas@example.test', 'petugas');
         $token = $petugas->createToken('flutter-petugas')->plainTextToken;
@@ -723,57 +805,17 @@ class PetugasApiTest extends TestCase
         ]);
         $previousActivity = now()->subMinutes(10);
         $this->createAssignmentPeriod($report, $petugas, $previousActivity);
-        $sameMessageAt = $previousActivity->copy()->addMinute();
-        $changedMessageAt = $previousActivity->copy()->addMinutes(2);
+        $history = $report->riwayat_status;
 
-        Carbon::setTestNow($sameMessageAt);
-        try {
-            $this->withToken($token)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['pesan_pelapor' => ' Pesan awal. ']
-            )->assertOk();
+        $this->withToken($token)->patchJson(
+            "/api/petugas/laporan/{$report->id_laporan}/penanganan",
+            ['pesan_pelapor' => 'Pesan baru yang tidak lagi didukung.']
+        )->assertUnprocessable();
 
-            $this->assertSame(
-                $previousActivity->toDateTimeString(),
-                DB::table('masa_penugasan_petugas')
-                    ->where('laporan_id', $report->id_laporan)
-                    ->value('waktu_aktivitas_terakhir')
-            );
-
-            $this->resetAuthGuard();
-            Carbon::setTestNow($changedMessageAt);
-            $this->withToken($token)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['pesan_pelapor' => 'Pesan yang berubah.']
-            )->assertOk();
-
-            $pesanPelaporSebelumInputKosong = $report->fresh()->pesan_pelapor;
-            $this->resetAuthGuard();
-            $this->withToken($token)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['pesan_pelapor' => '']
-            )->assertUnprocessable();
-            $this->assertSame(
-                $pesanPelaporSebelumInputKosong,
-                $report->fresh()->pesan_pelapor
-            );
-
-            $this->resetAuthGuard();
-            $this->withToken($token)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['pesan_pelapor' => null]
-            )->assertUnprocessable();
-            $this->assertSame(
-                $pesanPelaporSebelumInputKosong,
-                $report->fresh()->pesan_pelapor
-            );
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        $this->assertSame('Pesan yang berubah.', $report->fresh()->pesan_pelapor);
+        $this->assertSame('Pesan awal.', $report->fresh()->pesan_pelapor);
+        $this->assertSame($history, $report->fresh()->riwayat_status);
         $this->assertSame(
-            $changedMessageAt->toDateTimeString(),
+            $previousActivity->toDateTimeString(),
             DB::table('masa_penugasan_petugas')
                 ->where('laporan_id', $report->id_laporan)
                 ->value('waktu_aktivitas_terakhir')
@@ -799,7 +841,7 @@ class PetugasApiTest extends TestCase
             Carbon::setTestNow($firstStart->copy()->addMinutes(2));
             $this->withToken($token)->patchJson(
                 "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['pesan_pelapor' => 'Pembaruan lanjutan.']
+                ['catatan_petugas' => 'Catatan lanjutan.']
             )->assertOk();
         } finally {
             Carbon::setTestNow();
@@ -823,7 +865,7 @@ class PetugasApiTest extends TestCase
 
         $this->withToken($token)->patchJson(
             "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-            ['catatan_petugas' => '   ', 'pesan_pelapor' => '']
+            ['catatan_petugas' => '   ']
         )->assertUnprocessable();
 
         $this->resetAuthGuard();
@@ -937,147 +979,6 @@ class PetugasApiTest extends TestCase
         );
     }
 
-    public function test_dashboard_keeps_activity_history_after_transfer_without_restoring_old_access(): void
-    {
-        Storage::fake('local');
-        $admin = $this->createUser('dashboard-transfer-admin@example.test', 'admin');
-        $petugasA = $this->createUser('dashboard-transfer-a@example.test', 'petugas');
-        $petugasB = $this->createUser('dashboard-transfer-b@example.test', 'petugas');
-        $tokenA = $petugasA->createToken('flutter-petugas')->plainTextToken;
-        $tokenB = $petugasB->createToken('flutter-petugas')->plainTextToken;
-        $startedAt = now()->subMinutes(10);
-        $startedReport = $this->createReport($petugasA, [
-            'status_penanganan' => 'Diproses',
-        ]);
-        $startedReport->bukti_lampiran = 'laporan/'.$startedReport->id_laporan.'/bukti.jpg';
-        $startedReport->save();
-        Storage::disk('local')->put($startedReport->bukti_lampiran, 'bukti');
-        $this->createAssignmentPeriod($startedReport, $petugasA, $startedAt);
-
-        $this->actingAs($admin)->post(
-            route('laporan.transfer-petugas', $startedReport->id_laporan),
-            ['assigned_petugas_id' => $petugasB->id]
-        )->assertSessionHas('success');
-
-        $periodsAfterTransfer = DB::table('masa_penugasan_petugas')
-            ->where('laporan_id', $startedReport->id_laporan)
-            ->orderBy('id')
-            ->get();
-        $this->assertCount(2, $periodsAfterTransfer);
-        $this->assertSame(
-            $startedAt->toDateTimeString(),
-            $periodsAfterTransfer[0]->waktu_aktivitas_terakhir
-        );
-        $this->assertNotNull($periodsAfterTransfer[0]->waktu_akhir_penugasan);
-        $this->assertNull($periodsAfterTransfer[1]->waktu_aktivitas_terakhir);
-
-        $notificationLama = $petugasA->notifications()->firstOrFail();
-        $notificationBaru = $petugasB->notifications()->firstOrFail();
-        $this->assertNotSame($notificationLama->id, $notificationBaru->id);
-        $this->assertSame('assignment_transferred', $notificationLama->data['event']);
-        $this->assertSame('transferred', $notificationLama->data['recipient_context']);
-        $this->assertSame('assignment_transferred', $notificationBaru->data['event']);
-        $this->assertSame('received', $notificationBaru->data['recipient_context']);
-        $this->assertSame($startedReport->id_laporan, $notificationLama->data['report_id']);
-        $this->assertSame($startedReport->id_laporan, $notificationBaru->data['report_id']);
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenA)->getJson('/api/petugas/notifikasi')
-            ->assertOk()
-            ->assertJsonPath('pagination.total', 1)
-            ->assertJsonPath('data.0.event', 'assignment_transferred')
-            ->assertJsonPath('data.0.recipient_context', 'transferred')
-            ->assertJsonPath('data.0.report_id', $startedReport->id_laporan);
-        $this->resetAuthGuard();
-        $this->withToken($tokenB)->getJson('/api/petugas/notifikasi')
-            ->assertOk()
-            ->assertJsonPath('pagination.total', 1)
-            ->assertJsonPath('data.0.event', 'assignment_transferred')
-            ->assertJsonPath('data.0.recipient_context', 'received')
-            ->assertJsonPath('data.0.report_id', $startedReport->id_laporan);
-
-        $unstartedReport = $this->createReport($petugasA);
-        $this->createAssignmentPeriod($unstartedReport, $petugasA);
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenA)->getJson('/api/petugas/dashboard')
-            ->assertOk()
-            ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $startedReport->id_laporan)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dialihkan', true)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dapat_diakses', false)
-            ->assertJsonMissingPath('data.laporan_terakhir_ditangani.status_penanganan');
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenB)->getJson('/api/petugas/dashboard')
-            ->assertOk()
-            ->assertJsonPath('data.laporan_terakhir_ditangani', null);
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenA)->getJson("/api/petugas/laporan/{$startedReport->id_laporan}")
-            ->assertNotFound();
-        $this->resetAuthGuard();
-        $this->withToken($tokenA)->getJson(
-            "/api/petugas/laporan/{$startedReport->id_laporan}/bukti/0"
-        )->assertNotFound();
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenB)->patchJson(
-            "/api/petugas/laporan/{$startedReport->id_laporan}/penanganan",
-            ['catatan_petugas' => 'Petugas baru mulai menangani.']
-        )->assertOk();
-
-        $this->assertNotNull(DB::table('masa_penugasan_petugas')
-            ->where('laporan_id', $startedReport->id_laporan)
-            ->where('petugas_id', $petugasB->id)
-            ->value('waktu_aktivitas_terakhir'));
-        $this->assertSame(
-            $startedAt->toDateTimeString(),
-            DB::table('masa_penugasan_petugas')
-                ->where('laporan_id', $startedReport->id_laporan)
-                ->where('petugas_id', $petugasA->id)
-                ->value('waktu_aktivitas_terakhir')
-        );
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenB)->patchJson(
-            "/api/petugas/laporan/{$startedReport->id_laporan}/penanganan",
-            ['status_penanganan' => 'Selesai']
-        )->assertOk();
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenA)->getJson('/api/petugas/dashboard')
-            ->assertOk()
-            ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $startedReport->id_laporan)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dialihkan', true)
-            ->assertJsonMissingPath('data.laporan_terakhir_ditangani.status_penanganan');
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenA)->patchJson(
-            "/api/petugas/laporan/{$unstartedReport->id_laporan}/penanganan",
-            ['catatan_petugas' => 'Mulai laporan baru.']
-        )->assertOk();
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenA)->getJson('/api/petugas/dashboard')
-            ->assertOk()
-            ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $unstartedReport->id_laporan)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dialihkan', false)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dapat_diakses', true);
-        $this->resetAuthGuard();
-        $this->withToken($tokenB)->getJson('/api/petugas/dashboard')
-            ->assertOk()
-            ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $startedReport->id_laporan)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dialihkan', false)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dapat_diakses', true)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.status_penanganan', 'Selesai');
-        $this->resetAuthGuard();
-        $this->withToken($tokenB)->getJson("/api/petugas/laporan/{$startedReport->id_laporan}")
-            ->assertOk();
-        $this->resetAuthGuard();
-        $this->withToken($tokenB)->get("/api/petugas/laporan/{$startedReport->id_laporan}/bukti/0")
-            ->assertOk();
-    }
-
     public function test_dashboard_keeps_activity_history_when_reports_are_completed_or_rejected(): void
     {
         $petugasSelesai = $this->createUser('dashboard-completed-petugas@example.test', 'petugas');
@@ -1092,7 +993,6 @@ class PetugasApiTest extends TestCase
         $this->withToken($tokenSelesai)->getJson('/api/petugas/dashboard')
             ->assertOk()
             ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $completed->id_laporan)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dialihkan', false)
             ->assertJsonPath('data.laporan_terakhir_ditangani.dapat_diakses', true)
             ->assertJsonPath('data.laporan_terakhir_ditangani.status_penanganan', 'Selesai');
 
@@ -1100,7 +1000,6 @@ class PetugasApiTest extends TestCase
         $this->withToken($tokenDitolak)->getJson('/api/petugas/dashboard')
             ->assertOk()
             ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $rejected->id_laporan)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dialihkan', false)
             ->assertJsonPath('data.laporan_terakhir_ditangani.dapat_diakses', false)
             ->assertJsonMissingPath('data.laporan_terakhir_ditangani.status_penanganan');
     }
@@ -1165,101 +1064,6 @@ class PetugasApiTest extends TestCase
             ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $secondReport->id_laporan);
     }
 
-    public function test_a_to_b_to_a_keeps_activity_separate_per_assignment_period(): void
-    {
-        $admin = $this->createUser('period-cycle-admin@example.test', 'admin');
-        $petugasA = $this->createUser('period-cycle-a@example.test', 'petugas');
-        $petugasB = $this->createUser('period-cycle-b@example.test', 'petugas');
-        $tokenA = $petugasA->createToken('flutter-petugas')->plainTextToken;
-        $tokenB = $petugasB->createToken('flutter-petugas')->plainTextToken;
-        $report = $this->createReport($petugasA, ['status_penanganan' => 'Diproses']);
-        $this->createAssignmentPeriod($report, $petugasA);
-        $firstActivity = now()->addMinute();
-        $secondActivity = $firstActivity->copy()->addMinutes(2);
-        $thirdActivity = $firstActivity->copy()->addMinutes(4);
-        $fourthActivity = $firstActivity->copy()->addMinutes(6);
-        $fifthActivity = $firstActivity->copy()->addMinutes(8);
-
-        Carbon::setTestNow($firstActivity);
-        try {
-            $this->withToken($tokenA)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Aktivitas masa A pertama.']
-            )->assertOk();
-
-            $this->resetAuthGuard();
-            Carbon::setTestNow($secondActivity);
-            $this->actingAs($admin)->post(
-                route('laporan.transfer-petugas', $report->id_laporan),
-                ['assigned_petugas_id' => $petugasB->id]
-            )->assertSessionHas('success');
-
-            $this->resetAuthGuard();
-            Carbon::setTestNow($thirdActivity);
-            $this->withToken($tokenB)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Aktivitas masa B.']
-            )->assertOk();
-
-            $this->resetAuthGuard();
-            Carbon::setTestNow($fourthActivity);
-            $this->actingAs($admin)->post(
-                route('laporan.transfer-petugas', $report->id_laporan),
-                ['assigned_petugas_id' => $petugasA->id]
-            )->assertSessionHas('success');
-
-            $periodsAfterReturn = DB::table('masa_penugasan_petugas')
-                ->where('laporan_id', $report->id_laporan)
-                ->orderBy('id')
-                ->get();
-            $this->assertCount(3, $periodsAfterReturn);
-            $this->assertNull($periodsAfterReturn[2]->waktu_aktivitas_terakhir);
-
-            $this->resetAuthGuard();
-            Carbon::setTestNow($fifthActivity);
-            $this->withToken($tokenA)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Aktivitas masa A ketiga.']
-            )->assertOk();
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        $periods = DB::table('masa_penugasan_petugas')
-            ->where('laporan_id', $report->id_laporan)
-            ->orderBy('id')
-            ->get();
-        $this->assertSame(
-            [(int) $petugasA->id, (int) $petugasB->id, (int) $petugasA->id],
-            $periods->pluck('petugas_id')->map(fn ($id): int => (int) $id)->all()
-        );
-        $this->assertSame(
-            $firstActivity->toDateTimeString(),
-            $periods[0]->waktu_aktivitas_terakhir
-        );
-        $this->assertSame(
-            $thirdActivity->toDateTimeString(),
-            $periods[1]->waktu_aktivitas_terakhir
-        );
-        $this->assertSame(
-            $fifthActivity->toDateTimeString(),
-            $periods[2]->waktu_aktivitas_terakhir
-        );
-
-        $this->withToken($tokenA)->getJson('/api/petugas/dashboard')
-            ->assertOk()
-            ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $report->id_laporan)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dialihkan', false)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dapat_diakses', true);
-
-        $this->resetAuthGuard();
-        $this->withToken($tokenB)->getJson('/api/petugas/dashboard')
-            ->assertOk()
-            ->assertJsonPath('data.laporan_terakhir_ditangani.id_laporan', $report->id_laporan)
-            ->assertJsonPath('data.laporan_terakhir_ditangani.dialihkan', true)
-            ->assertJsonMissingPath('data.laporan_terakhir_ditangani.status_penanganan');
-    }
-
     private function createAssignmentPeriod(
         Laporan $report,
         User $petugas,
@@ -1317,23 +1121,6 @@ class PetugasApiTest extends TestCase
             $reportId,
             'LAP-'.$reportId,
             now()->toIso8601String()
-        );
-        $notification->id = (string) Str::uuid();
-        $recipient->notify($notification);
-
-        return $recipient->notifications()->whereKey($notification->id)->firstOrFail();
-    }
-
-    private function createTransferredAssignmentNotification(
-        User $recipient,
-        int $reportId,
-        string $recipientContext
-    ): DatabaseNotification {
-        $notification = new PengalihanPetugasNotification(
-            $reportId,
-            'LAP-'.$reportId,
-            now()->toIso8601String(),
-            $recipientContext
         );
         $notification->id = (string) Str::uuid();
         $recipient->notify($notification);

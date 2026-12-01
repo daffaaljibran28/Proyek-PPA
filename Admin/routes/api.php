@@ -58,6 +58,7 @@ Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function 
     Route::prefix('petugas')
         ->middleware(EnsureApiRole::class.':petugas')
         ->group(function () {
+            Route::put('/password', [PetugasApiController::class, 'updatePassword']);
             Route::get('/dashboard', [PetugasApiController::class, 'dashboard']);
             Route::get('/laporan', [PetugasApiController::class, 'reports']);
             Route::get('/notifikasi/unread-count', [PetugasApiController::class, 'unreadNotificationCount']);

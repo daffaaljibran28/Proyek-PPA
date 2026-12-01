@@ -42,10 +42,6 @@ class ReportDetailScreen extends StatefulWidget {
 class _ReportDetailScreenState extends State<ReportDetailScreen> {
   late final PetugasApi _api;
   late final bool _ownsApiClient;
-  final TextEditingController _internalNoteController = TextEditingController();
-  final TextEditingController _reporterMessageController =
-      TextEditingController();
-
   Laporan? _report;
   String? _errorMessage;
   bool _isLoading = true;
@@ -66,8 +62,6 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
   @override
   void dispose() {
     _loadVersion++;
-    _internalNoteController.dispose();
-    _reporterMessageController.dispose();
     if (_ownsApiClient) _api.close();
     super.dispose();
   }
@@ -179,28 +173,10 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
     return response.bodyBytes;
   }
 
-  Future<void> _saveHandling({String? targetStatus}) async {
+  Future<void> _saveHandling({required String targetStatus}) async {
     if (_isSaving || _sessionExpired) return;
 
-    final internalNote = _internalNoteController.text.trim();
-    final reporterMessage = _reporterMessageController.text.trim();
-    if (targetStatus == null &&
-        internalNote.isEmpty &&
-        reporterMessage.isEmpty) {
-      _showMessage('Isi catatan internal atau pesan untuk Pelapor.');
-      return;
-    }
-
-    final body = <String, String>{};
-    if (targetStatus != null) {
-      body['status_penanganan'] = targetStatus;
-    }
-    if (internalNote.isNotEmpty) {
-      body['catatan_petugas'] = internalNote;
-    }
-    if (reporterMessage.isNotEmpty) {
-      body['pesan_pelapor'] = reporterMessage;
-    }
+    final body = <String, String>{'status_penanganan': targetStatus};
 
     setState(() => _isSaving = true);
     try {
@@ -227,8 +203,6 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       }
 
       widget.onDashboardDataChanged?.call();
-      _internalNoteController.clear();
-      _reporterMessageController.clear();
       if (!mounted) return;
       _showMessage('Perubahan penanganan berhasil disimpan.');
       await _loadDetail();
@@ -300,8 +274,6 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
     if (!mounted || _accessUnavailable) return;
     _loadVersion++;
     _evidenceVersion++;
-    _internalNoteController.clear();
-    _reporterMessageController.clear();
     setState(() {
       _accessUnavailable = true;
       _report = null;
@@ -434,27 +406,6 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                           const SizedBox(height: 14),
                           _HistorySection(history: report.riwayatStatus),
                           const SizedBox(height: 14),
-                          _NoteCard(
-                            title: 'Catatan internal Petugas',
-                            icon: Icons.lock_outline,
-                            content: report.catatanPetugas,
-                            emptyText: 'Belum ada catatan internal.',
-                          ),
-                          const SizedBox(height: 14),
-                          _NoteCard(
-                            title: 'Catatan internal Admin',
-                            icon: Icons.lock_outline,
-                            content: report.catatanAdmin,
-                            emptyText: 'Belum ada catatan internal.',
-                          ),
-                          const SizedBox(height: 14),
-                          _NoteCard(
-                            title: 'Pesan untuk Pelapor',
-                            icon: Icons.mark_chat_unread_outlined,
-                            content: report.pesanPelapor,
-                            emptyText: 'Belum ada pesan untuk Pelapor.',
-                          ),
-                          const SizedBox(height: 14),
                           _ChatButtonCard(
                             report: report,
                             user: widget.user,
@@ -462,12 +413,8 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                           if (report.statusPenanganan != 'Selesai') ...[
                             const SizedBox(height: 14),
                             _HandlingForm(
-                              internalNoteController: _internalNoteController,
-                              reporterMessageController:
-                                  _reporterMessageController,
                               isSaving: _isSaving,
                               status: report.statusPenanganan,
-                              onSave: () => _saveHandling(),
                               onStart: () =>
                                   _saveHandling(targetStatus: 'Diproses'),
                               onComplete: _confirmCompletion,
@@ -522,55 +469,135 @@ class _DetailHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(10, 14, 22, 20),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFFF719B), Color(0xFFFF3F78)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return ClipPath(
+      clipper: _DetailHeaderWaveClipper(),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFFFF719B),
+              Color(0xFFE0245E),
+            ],
+          ),
         ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(26)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: onBack,
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-            tooltip: 'Kembali',
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'SAPA · PETUGAS',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: Colors.white.withAlpha(225),
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.6,
-                  ),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.16),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.24),
                 ),
-                Text(
-                  'Detail Laporan',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                  ),
+              ),
+              child: IconButton(
+                onPressed: onBack,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 44,
+                  height: 44,
                 ),
-              ],
+                icon: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+                tooltip: 'Kembali',
+              ),
             ),
-          ),
-          UnreadCountBell(
-            unreadCountListenable: unreadCountListenable,
-            onPressed: onNotifications,
-          ),
-        ],
+            const SizedBox(width: 10),
+            Container(
+              width: 42,
+              height: 42,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Image.asset(
+                'assets/images/logo.png',
+                fit: BoxFit.contain,
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'SAPA · PETUGAS',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  Text(
+                    'Detail Laporan',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            UnreadCountBell(
+              unreadCountListenable: unreadCountListenable,
+              onPressed: onNotifications,
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _DetailHeaderWaveClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    path.lineTo(0, size.height - 16);
+    path.quadraticBezierTo(
+      size.width * 0.25,
+      size.height + 4,
+      size.width * 0.5,
+      size.height - 10,
+    );
+    path.quadraticBezierTo(
+      size.width * 0.75,
+      size.height - 24,
+      size.width,
+      size.height - 10,
+    );
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(CustomClipper<Path> oldClipper) => false;
 }
 
 class _ReportInformation extends StatelessWidget {
@@ -606,7 +633,7 @@ class _ReportInformation extends StatelessWidget {
           _DetailField(label: 'Kategori', value: report.kategori),
           _DetailField(
             label: 'Tanggal kejadian',
-            value: _formatDateTime(report.tanggalKejadian),
+            value: _formatDate(report.tanggalKejadian),
           ),
           _DetailField(label: 'Lokasi kejadian', value: report.lokasiKejadian),
           _DetailField(label: 'Pelapor sebagai', value: report.sebagai),
@@ -901,54 +928,16 @@ class _HistorySection extends StatelessWidget {
   }
 }
 
-class _NoteCard extends StatelessWidget {
-  const _NoteCard({
-    required this.title,
-    required this.icon,
-    required this.content,
-    required this.emptyText,
-  });
-
-  final String title;
-  final IconData icon;
-  final String? content;
-  final String emptyText;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = content?.trim();
-    return _SectionCard(
-      title: title,
-      leading: Icon(icon, size: 19, color: AppTheme.primaryPink),
-      child: Text(
-        text == null || text.isEmpty ? emptyText : text,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: text == null || text.isEmpty
-              ? AppTheme.textGrey
-              : AppTheme.textDark,
-          height: 1.5,
-        ),
-      ),
-    );
-  }
-}
-
 class _HandlingForm extends StatelessWidget {
   const _HandlingForm({
-    required this.internalNoteController,
-    required this.reporterMessageController,
     required this.isSaving,
     required this.status,
-    required this.onSave,
     required this.onStart,
     required this.onComplete,
   });
 
-  final TextEditingController internalNoteController;
-  final TextEditingController reporterMessageController;
   final bool isSaving;
   final String status;
-  final VoidCallback onSave;
   final VoidCallback onStart;
   final VoidCallback onComplete;
 
@@ -962,58 +951,6 @@ class _HandlingForm extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Catatan internal Petugas',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: AppTheme.textDark,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 7),
-          TextField(
-            controller: internalNoteController,
-            enabled: !isSaving,
-            maxLength: 5000,
-            maxLines: 4,
-            decoration: _textDecoration(
-              hintText: 'Catatan ini hanya terlihat oleh Petugas.',
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Pesan untuk Pelapor',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: AppTheme.textDark,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 7),
-          TextField(
-            controller: reporterMessageController,
-            enabled: !isSaving,
-            maxLength: 2000,
-            maxLines: 3,
-            decoration: _textDecoration(
-              hintText: 'Pesan ini akan disampaikan kepada Pelapor.',
-            ),
-          ),
-          const SizedBox(height: 4),
-          OutlinedButton.icon(
-            onPressed: isSaving ? null : onSave,
-            icon: isSaving
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.save_outlined),
-            label: Text(isSaving ? 'Menyimpan...' : 'Simpan catatan/pesan'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppTheme.primaryPink,
-              side: const BorderSide(color: AppTheme.primaryPink),
-              padding: const EdgeInsets.symmetric(vertical: 13),
-            ),
-          ),
           if (canStart || canComplete) ...[
             const SizedBox(height: 12),
             FilledButton.icon(
@@ -1049,26 +986,6 @@ class _HandlingForm extends StatelessWidget {
     );
   }
 
-  static InputDecoration _textDecoration({required String hintText}) {
-    return InputDecoration(
-      hintText: hintText,
-      filled: true,
-      fillColor: Colors.white,
-      alignLabelWithHint: true,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppTheme.borderPink),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppTheme.borderPink),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppTheme.primaryPink, width: 1.5),
-      ),
-    );
-  }
 }
 
 class _SectionCard extends StatelessWidget {
@@ -1186,7 +1103,7 @@ class _DetailNavigation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 76,
+      height: 68,
       decoration: const BoxDecoration(
         color: AppTheme.headerPink,
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
@@ -1231,7 +1148,7 @@ class _NavigationItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? Colors.white : Colors.white.withAlpha(175);
+    final color = selected ? Colors.white : Colors.white.withAlpha(153);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
@@ -1241,8 +1158,8 @@ class _NavigationItem extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 25),
-            const SizedBox(height: 3),
+            Icon(icon, color: color, size: 26),
+            const SizedBox(height: 2),
             Text(
               label,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -1267,11 +1184,24 @@ String? _formatDateTime(String? value) {
   if (value == null || value.isEmpty) return null;
   final parsed = DateTime.tryParse(value);
   if (parsed == null) return value;
-  final day = parsed.day.toString().padLeft(2, '0');
-  final month = parsed.month.toString().padLeft(2, '0');
-  final hour = parsed.hour.toString().padLeft(2, '0');
-  final minute = parsed.minute.toString().padLeft(2, '0');
-  return '$day/$month/${parsed.year} $hour:$minute';
+  final local = parsed.toLocal();
+  final day = local.day.toString().padLeft(2, '0');
+  final month = local.month.toString().padLeft(2, '0');
+  final hour = local.hour.toString().padLeft(2, '0');
+  final minute = local.minute.toString().padLeft(2, '0');
+  return '$day/$month/${local.year} $hour:$minute';
+}
+
+String _formatDate(String? value) {
+  if (value == null || value.isEmpty) return '';
+  final parsed = DateTime.tryParse(value);
+  if (parsed == null) {
+    return value.contains('T') ? value.split('T').first : value;
+  }
+  final local = parsed.toLocal();
+  final day = local.day.toString().padLeft(2, '0');
+  final month = local.month.toString().padLeft(2, '0');
+  return '$day/$month/${local.year}';
 }
 
 String _displayValue(Object? value, String fallback) {

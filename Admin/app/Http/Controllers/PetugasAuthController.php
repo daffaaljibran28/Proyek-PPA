@@ -38,6 +38,7 @@ class PetugasAuthController extends Controller
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
+                'no_id_card' => $user->no_id_card,
                 'role' => $user->role,
                 'token' => $token,
             ],

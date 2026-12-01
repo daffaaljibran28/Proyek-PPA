@@ -11,9 +11,6 @@ class Laporan {
     this.kronologi,
     this.buktiLampiran,
     this.riwayatStatus = const [],
-    this.catatanAdmin,
-    this.catatanPetugas,
-    this.pesanPelapor,
     this.namaPelapor,
   });
 
@@ -28,9 +25,6 @@ class Laporan {
   final String? kronologi;
   final String? buktiLampiran;
   final List<Map<String, dynamic>> riwayatStatus;
-  final String? catatanAdmin;
-  final String? catatanPetugas;
-  final String? pesanPelapor;
   final String? namaPelapor;
 
   factory Laporan.fromJson(Map<String, dynamic> json) {
@@ -55,12 +49,6 @@ class Laporan {
       kronologi: _optionalString(json['kronologi'], 'kronologi'),
       buktiLampiran: _optionalString(json['bukti_lampiran'], 'bukti_lampiran'),
       riwayatStatus: _history(json['riwayat_status']),
-      catatanAdmin: _optionalString(json['catatan_admin'], 'catatan_admin'),
-      catatanPetugas: _optionalString(
-        json['catatan_petugas'],
-        'catatan_petugas',
-      ),
-      pesanPelapor: _optionalString(json['pesan_pelapor'], 'pesan_pelapor'),
       namaPelapor: _optionalString(
         json['nama_pelapor'] ??
             (json['pelapor'] is Map ? (json['pelapor'] as Map)['name'] : null) ??

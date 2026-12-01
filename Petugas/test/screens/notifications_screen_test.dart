@@ -67,82 +67,6 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
-  testWidgets('received transfer is read and opens its report', (tester) async {
-    final requests = <http.Request>[];
-    final client = _createClient(
-      event: 'assignment_transferred',
-      recipientContext: 'received',
-      requests: requests,
-    );
-    addTearDown(client.close);
-    final openedReportIds = <int>[];
-
-    await _pumpNotifications(
-      tester,
-      client: client,
-      onRefreshUnreadCount: () async {},
-      onOpenReport: (reportId) async {
-        openedReportIds.add(reportId);
-      },
-    );
-
-    expect(find.text('Laporan diterima melalui pengalihan'), findsOneWidget);
-    expect(find.text('Waktu pengalihan: 22/11/2026 05:00'), findsOneWidget);
-
-    await tester.tap(find.text('Laporan diterima melalui pengalihan'));
-    await tester.pumpAndSettle();
-
-    expect(requests, hasLength(2));
-    expect(requests[1].method, 'PATCH');
-    expect(openedReportIds, [_reportId]);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets(
-    'transferred notification is read without opening report',
-    (tester) async {
-      final requests = <http.Request>[];
-      final client = _createClient(
-        event: 'assignment_transferred',
-        recipientContext: 'transferred',
-        requests: requests,
-      );
-      addTearDown(client.close);
-      final openedReportIds = <int>[];
-      var unreadCountRefreshes = 0;
-
-      await _pumpNotifications(
-        tester,
-        client: client,
-        onRefreshUnreadCount: () async {
-          unreadCountRefreshes++;
-        },
-        onOpenReport: (reportId) async {
-          openedReportIds.add(reportId);
-        },
-      );
-
-      expect(find.text('Laporan dialihkan kepada Petugas lain'), findsOneWidget);
-      expect(find.text('Waktu pengalihan: 22/11/2026 05:00'), findsOneWidget);
-
-      await tester.tap(find.text('Laporan dialihkan kepada Petugas lain'));
-      await tester.pumpAndSettle();
-
-      expect(requests, hasLength(2));
-      expect(requests[1].method, 'PATCH');
-      expect(
-        requests[1].url.path,
-        endsWith('/petugas/notifikasi/$_notificationId/read'),
-      );
-      expect(find.byIcon(Icons.drafts_outlined), findsOneWidget);
-      expect(unreadCountRefreshes, 1);
-      expect(openedReportIds, isEmpty);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
 }
 
 Future<void> _pumpNotifications(
@@ -166,7 +90,6 @@ Future<void> _pumpNotifications(
 
 MockClient _createClient({
   required String event,
-  String? recipientContext,
   required List<http.Request> requests,
 }) {
   return MockClient((request) async {
@@ -183,10 +106,6 @@ MockClient _createClient({
             'report_id': _reportId,
             'report_number': _reportNumber,
             'assigned_at': '2026-11-22T10:00:00+07:00',
-            'transferred_at': recipientContext == null
-                ? null
-                : '2026-11-22T12:00:00+07:00',
-            'recipient_context': recipientContext,
             'read_at': null,
             'created_at': '2026-11-22T12:00:01+07:00',
           },

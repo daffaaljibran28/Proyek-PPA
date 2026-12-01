@@ -3,6 +3,7 @@ class PetugasUser {
     required this.id,
     required this.name,
     required this.email,
+    this.noIdCard,
     required this.role,
     required this.token,
   });
@@ -10,6 +11,7 @@ class PetugasUser {
   final int id;
   final String name;
   final String email;
+  final String? noIdCard;
   final String role;
   final String token;
 
@@ -18,6 +20,7 @@ class PetugasUser {
       id: _requiredInt(json['id'], 'id'),
       name: _requiredString(json['name'], 'name'),
       email: _requiredString(json['email'], 'email'),
+      noIdCard: _optionalString(json['no_id_card'], 'no_id_card'),
       role: _requiredString(json['role'], 'role'),
       token: _requiredString(json['token'], 'token'),
     );
@@ -27,6 +30,7 @@ class PetugasUser {
     'id': id,
     'name': name,
     'email': email,
+    'no_id_card': noIdCard,
     'role': role,
     'token': token,
   };
@@ -40,6 +44,12 @@ class PetugasUser {
     }
 
     throw FormatException('Field "$field" tidak berisi ID yang valid.');
+  }
+
+  static String? _optionalString(Object? value, String field) {
+    if (value == null) return null;
+    if (value is String) return value;
+    throw FormatException('Field "$field" tidak berisi teks yang valid.');
   }
 
   static String _requiredString(Object? value, String field) {

@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' show ClientException;
+import 'package:http/http.dart' show ClientException, Response;
 
 import '../app_theme.dart';
 import '../models/petugas_user.dart';
@@ -129,6 +130,21 @@ class _AccountScreenState extends State<AccountScreen> {
     }
   }
 
+  Future<void> _openChangePassword() async {
+    if (_isLoggingOut) return;
+
+    final message = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ChangePasswordDialog(
+        user: widget.user,
+        api: _api,
+      ),
+    );
+
+    if (message != null) _showMessage(message);
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -179,94 +195,164 @@ class _AccountScreenState extends State<AccountScreen> {
               ),
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 26, 20, 28),
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
                   children: [
                     Container(
-                      padding: const EdgeInsets.all(22),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppTheme.borderPink),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppTheme.primaryPink.withAlpha(16),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: const Color(0xFFF0F0F2)),
                       ),
                       child: Column(
                         children: [
-                          Container(
-                            width: 76,
-                            height: 76,
-                            decoration: const BoxDecoration(
-                              color: AppTheme.badgeYellowBackground,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.person_outline,
+                          const CircleAvatar(
+                            radius: 38,
+                            backgroundColor: Color(0xFFFFEEF2),
+                            child: Icon(
+                              Icons.person,
                               color: AppTheme.primaryPink,
-                              size: 42,
+                              size: 40,
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 10),
                           Text(
                             widget.user.name,
                             textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.titleLarge
+                            style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(
                                   color: AppTheme.textDark,
+                                  fontSize: 18,
                                   fontWeight: FontWeight.w800,
                                 ),
                           ),
-                          const SizedBox(height: 5),
+                          const SizedBox(height: 4),
                           Text(
                             widget.user.email,
                             textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodyMedium
+                            style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(color: AppTheme.textGrey),
                           ),
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 10),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
+                              horizontal: 10,
+                              vertical: 4,
                             ),
                             decoration: BoxDecoration(
-                              color: AppTheme.badgeYellowBackground,
+                              color: const Color(0xFFFFEEF2),
                               borderRadius: BorderRadius.circular(20),
                             ),
                             child: Text(
-                              'Akun Petugas SAPA',
-                              style: Theme.of(context).textTheme.labelLarge
+                              'Petugas',
+                              style: Theme.of(context).textTheme.labelSmall
                                   ?.copyWith(
                                     color: AppTheme.primaryPink,
                                     fontWeight: FontWeight.w700,
                                   ),
                             ),
                           ),
+                          const SizedBox(height: 16),
+                          const Divider(
+                            height: 1,
+                            color: Color(0xFFF0F0F2),
+                          ),
+                          const SizedBox(height: 12),
+                          _AccountInfoRow(
+                            icon: Icons.badge_outlined,
+                            label: 'ID Card',
+                            value: widget.user.noIdCard?.trim().isNotEmpty == true
+                                ? widget.user.noIdCard!.trim()
+                                : 'Belum tersedia',
+                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 24),
-                    OutlinedButton.icon(
-                      onPressed: _isLoggingOut ? null : _confirmLogout,
-                      icon: _isLoggingOut
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.logout),
-                      label: Text(
-                        _isLoggingOut ? 'Memproses logout...' : 'Logout',
+                    const SizedBox(height: 16),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFF0F0F2)),
                       ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.primaryPink,
-                        side: const BorderSide(color: AppTheme.primaryPink),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+                      child: Column(
+                        children: [
+                          ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 2,
+                            ),
+                            onTap: _isLoggingOut ? null : _openChangePassword,
+                            leading: const Icon(
+                              Icons.lock_outline,
+                              color: AppTheme.primaryPink,
+                            ),
+                            title: Text(
+                              'Ubah Password',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                            subtitle: Text(
+                              'Perbarui password akun Petugas',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(fontSize: 11),
+                            ),
+                            trailing: const Icon(
+                              Icons.chevron_right,
+                              size: 20,
+                              color: Colors.grey,
+                            ),
+                          ),
+                          const Divider(
+                            height: 1,
+                            indent: 56,
+                            color: Color(0xFFF0F0F2),
+                          ),
+                          ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 2,
+                            ),
+                            onTap: _isLoggingOut ? null : _confirmLogout,
+                            leading: _isLoggingOut
+                                ? const SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: AppTheme.primaryPink,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.logout,
+                                    color: AppTheme.primaryPink,
+                                  ),
+                            title: Text(
+                              _isLoggingOut
+                                  ? 'Memproses logout...'
+                                  : 'Keluar dari Akun',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                            subtitle: Text(
+                              'Akhiri sesi pada perangkat ini',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(fontSize: 11),
+                            ),
+                            trailing: const Icon(
+                              Icons.chevron_right,
+                              size: 20,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -284,6 +370,278 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 }
 
+class _AccountInfoRow extends StatelessWidget {
+  const _AccountInfoRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: AppTheme.primaryPink, size: 20),
+        const SizedBox(width: 8),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: AppTheme.textGrey,
+            fontSize: 12,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: AppTheme.textDark,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ChangePasswordDialog extends StatefulWidget {
+  const _ChangePasswordDialog({required this.user, required this.api});
+
+  final PetugasUser user;
+  final PetugasApi api;
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _oldPasswordController = TextEditingController();
+  final _newPasswordController = TextEditingController();
+  final _confirmationController = TextEditingController();
+
+  bool _isSubmitting = false;
+  bool _showOldPassword = false;
+  bool _showNewPassword = false;
+  bool _showConfirmation = false;
+  String? _errorMessage;
+
+  @override
+  void dispose() {
+    _oldPasswordController.dispose();
+    _newPasswordController.dispose();
+    _confirmationController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting || !(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final response = await widget.api
+          .request(
+            method: 'PUT',
+            path: '/petugas/password',
+            token: widget.user.token,
+            body: {
+              'password_lama': _oldPasswordController.text,
+              'password_baru': _newPasswordController.text,
+              'password_baru_confirmation': _confirmationController.text,
+            },
+          )
+          .timeout(const Duration(seconds: 20));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        _oldPasswordController.clear();
+        _newPasswordController.clear();
+        _confirmationController.clear();
+        if (mounted) Navigator.of(context).pop('Password berhasil diubah.');
+      } else if (mounted) {
+        setState(() => _errorMessage = _responseError(response));
+      }
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Server tidak merespons. Silakan coba kembali.';
+        });
+      }
+    } on ClientException {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Server tidak dapat dihubungi. Periksa koneksi Anda.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  String _responseError(Response response) {
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        final errors = decoded['errors'];
+        if (errors is Map) {
+          for (final value in errors.values) {
+            if (value is List && value.isNotEmpty && value.first is String) {
+              return value.first as String;
+            }
+          }
+        }
+
+        final message = decoded['message'];
+        if (message is String && message.isNotEmpty) return message;
+      }
+    } on FormatException {
+      // Use the HTTP status when the server response is not JSON.
+    }
+
+    return 'Gagal mengubah password (HTTP ${response.statusCode}).';
+  }
+
+  Widget _passwordField({
+    required String label,
+    required TextEditingController controller,
+    required bool visible,
+    required ValueChanged<bool> onVisibilityChanged,
+    required String? Function(String?) validator,
+  }) {
+    return TextFormField(
+      controller: controller,
+      obscureText: !visible,
+      autocorrect: false,
+      enableSuggestions: false,
+      decoration: InputDecoration(
+        labelText: label,
+        suffixIcon: IconButton(
+          tooltip: visible ? 'Sembunyikan password' : 'Tampilkan password',
+          onPressed: _isSubmitting
+              ? null
+              : () => onVisibilityChanged(!visible),
+          icon: Icon(visible ? Icons.visibility_off : Icons.visibility),
+        ),
+      ),
+      validator: validator,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: AlertDialog(
+        scrollable: true,
+        title: const Text('Ubah Password'),
+        content: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _passwordField(
+                label: 'Password Lama',
+                controller: _oldPasswordController,
+                visible: _showOldPassword,
+                onVisibilityChanged: (value) {
+                  setState(() => _showOldPassword = value);
+                },
+                validator: (value) => value == null || value.isEmpty
+                    ? 'Password lama wajib diisi.'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              _passwordField(
+                label: 'Password Baru',
+                controller: _newPasswordController,
+                visible: _showNewPassword,
+                onVisibilityChanged: (value) {
+                  setState(() => _showNewPassword = value);
+                },
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Password baru wajib diisi.';
+                  }
+                  if (value.length < 8) {
+                    return 'Password baru minimal 8 karakter.';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              _passwordField(
+                label: 'Konfirmasi Password Baru',
+                controller: _confirmationController,
+                visible: _showConfirmation,
+                onVisibilityChanged: (value) {
+                  setState(() => _showConfirmation = value);
+                },
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Konfirmasi password wajib diisi.';
+                  }
+                  if (value != _newPasswordController.text) {
+                    return 'Konfirmasi password tidak cocok.';
+                  }
+                  return null;
+                },
+              ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _errorMessage!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _isSubmitting
+                ? null
+                : () => Navigator.of(context).pop(),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: _isSubmitting ? null : _submit,
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.primaryPink,
+            ),
+            child: _isSubmitting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _AccountHeader extends StatelessWidget {
   const _AccountHeader({
     required this.unreadCountListenable,
@@ -295,61 +653,106 @@ class _AccountHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFFF719B), Color(0xFFFF3F78)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return ClipPath(
+      clipper: _AccountHeaderWaveClipper(),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFFFF719B),
+              Color(0xFFE0245E),
+            ],
+          ),
         ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(26)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.volunteer_activism,
-              color: AppTheme.primaryPink,
-              size: 27,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'SAPA',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    height: 1.1,
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
                   ),
-                ),
-                Text(
-                  'Sistem Pelaporan Aman · Petugas',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.white.withAlpha(225)),
-                ),
-              ],
+                ],
+              ),
+              child: Image.asset(
+                'assets/images/logo.png',
+                fit: BoxFit.contain,
+              ),
             ),
-          ),
-          UnreadCountBell(
-            unreadCountListenable: unreadCountListenable,
-            onPressed: onNotifications,
-          ),
-        ],
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'SAPA',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                  Text(
+                    'Sistem Pelaporan Aman · Petugas',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 9,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            UnreadCountBell(
+              unreadCountListenable: unreadCountListenable,
+              onPressed: onNotifications,
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _AccountHeaderWaveClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    path.lineTo(0, size.height - 16);
+    path.quadraticBezierTo(
+      size.width * 0.25,
+      size.height + 4,
+      size.width * 0.5,
+      size.height - 10,
+    );
+    path.quadraticBezierTo(
+      size.width * 0.75,
+      size.height - 24,
+      size.width,
+      size.height - 10,
+    );
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(CustomClipper<Path> oldClipper) => false;
 }
 
 class UnreadCountBell extends StatelessWidget {
@@ -460,7 +863,7 @@ class _AccountNavigation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 76,
+      height: 68,
       decoration: const BoxDecoration(
         color: AppTheme.headerPink,
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
@@ -504,7 +907,7 @@ class _NavigationItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? Colors.white : Colors.white.withAlpha(175);
+    final color = selected ? Colors.white : Colors.white.withAlpha(153);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
@@ -514,8 +917,8 @@ class _NavigationItem extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 25),
-            const SizedBox(height: 3),
+            Icon(icon, color: color, size: 26),
+            const SizedBox(height: 2),
             Text(
               label,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(

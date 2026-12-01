@@ -285,9 +285,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       }
 
       if (!mounted || _sessionExpired) return;
-      if (notification.event == 'initial_assignment' ||
-          (notification.event == 'assignment_transferred' &&
-              notification.recipientContext == 'received')) {
+      if (notification.event == 'initial_assignment') {
         await widget.onOpenReport(notification.reportId);
       }
     } on TimeoutException {
@@ -361,11 +359,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (value == null || value.isEmpty) return '';
     final parsed = DateTime.tryParse(value);
     if (parsed == null) return value;
-    final day = parsed.day.toString().padLeft(2, '0');
-    final month = parsed.month.toString().padLeft(2, '0');
-    final hour = parsed.hour.toString().padLeft(2, '0');
-    final minute = parsed.minute.toString().padLeft(2, '0');
-    return '$day/$month/${parsed.year} $hour:$minute';
+    final local = parsed.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$day/$month/${local.year} $hour:$minute';
   }
 
   @override
@@ -435,34 +434,114 @@ class _NotificationsHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(10, 10, 22, 18),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFFF719B), Color(0xFFFF3F78)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return ClipPath(
+      clipper: _NotificationsHeaderWaveClipper(),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFFFF719B),
+              Color(0xFFE0245E),
+            ],
+          ),
         ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(26)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: () => Navigator.of(context).maybePop(),
-            tooltip: 'Kembali',
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            'Notifikasi',
-            style: Theme.of(context).textTheme.titleLarge
-                ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800),
-          ),
-        ],
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.16),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.24),
+                ),
+              ),
+              child: IconButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 44,
+                  height: 44,
+                ),
+                tooltip: 'Kembali',
+                icon: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              width: 42,
+              height: 42,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Image.asset(
+                'assets/images/logo.png',
+                fit: BoxFit.contain,
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                'Notifikasi',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  height: 1.1,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _NotificationsHeaderWaveClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    path.lineTo(0, size.height - 16);
+    path.quadraticBezierTo(
+      size.width * 0.25,
+      size.height + 4,
+      size.width * 0.5,
+      size.height - 10,
+    );
+    path.quadraticBezierTo(
+      size.width * 0.75,
+      size.height - 24,
+      size.width,
+      size.height - 10,
+    );
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(CustomClipper<Path> oldClipper) => false;
 }
 
 class _NotificationCard extends StatelessWidget {
@@ -486,22 +565,11 @@ class _NotificationCard extends StatelessWidget {
         ? 'Laporan #${notification.reportId}'
         : reportNumber;
     final assignedAt = formatDateTime(notification.assignedAt);
-    final transferredAt = formatDateTime(notification.transferredAt);
     final createdAt = formatDateTime(notification.createdAt);
     final isInitialAssignment = notification.event == 'initial_assignment';
-    final isReceivedTransfer =
-        notification.event == 'assignment_transferred' &&
-        notification.recipientContext == 'received';
-    final isTransferredTransfer =
-        notification.event == 'assignment_transferred' &&
-        notification.recipientContext == 'transferred';
-    final canOpenReport = isInitialAssignment || isReceivedTransfer;
+    final canOpenReport = isInitialAssignment;
     final title = isInitialAssignment
-        ? 'Penugasan awal'
-        : isReceivedTransfer
-        ? 'Laporan diterima melalui pengalihan'
-        : isTransferredTransfer
-        ? 'Laporan dialihkan kepada Petugas lain'
+        ? 'Penugasan baru'
         : 'Pembaruan penugasan laporan';
 
     return Card(
@@ -556,13 +624,6 @@ class _NotificationCard extends StatelessWidget {
                     if (assignedAt.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       _NotificationTime(label: 'Ditugaskan', value: assignedAt),
-                    ],
-                    if (!isInitialAssignment && transferredAt.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      _NotificationTime(
-                        label: 'Waktu pengalihan',
-                        value: transferredAt,
-                      ),
                     ],
                     if (createdAt.isNotEmpty) ...[
                       const SizedBox(height: 5),

@@ -184,32 +184,17 @@ class MobileApiController extends Controller
                 'id_laporan',
                 'nomor_laporan',
                 'status_penanganan',
-                'pesan_pelapor',
                 'riwayat_status',
                 'created_at',
                 'updated_at',
             ])
             ->map(function (Laporan $laporan) {
-                $pesanPelapor = trim((string) $laporan->pesan_pelapor);
-                if ($pesanPelapor === '' || strtolower($pesanPelapor) === 'null') {
-                    $pesanRiwayat = collect($laporan->riwayat_status ?? [])
-                        ->reverse()
-                        ->first(function ($entry) {
-                            if (! is_array($entry)) {
-                                return false;
-                            }
-                            $pesan = trim((string) ($entry['pesan'] ?? ''));
-
-                            return $pesan !== '' && strtolower($pesan) !== 'null';
-                        });
-                    $pesanPelapor = trim((string) ($pesanRiwayat['pesan'] ?? ''));
-                }
-
                 $laporan->setAttribute(
                     'pesan',
-                    $pesanPelapor !== '' ? $pesanPelapor : match ($laporan->status_penanganan) {
+                    match ($laporan->status_penanganan) {
                         'Menunggu Verifikasi' => 'Laporan Anda telah diterima dan menunggu verifikasi.',
-                        'Sedang Diproses', 'Diproses' => 'Laporan Anda sedang ditindaklanjuti oleh petugas.',
+                        'Sedang Diproses' => 'Petugas sedang meninjau laporan Anda.',
+                        'Diproses' => 'Laporan Anda sedang ditindaklanjuti oleh petugas.',
                         'Selesai' => 'Laporan Anda telah selesai ditangani.',
                         'Ditolak' => 'Laporan Anda ditolak. Silakan periksa detail laporan untuk informasi lebih lanjut.',
                         default => 'Status laporan Anda telah diperbarui.',

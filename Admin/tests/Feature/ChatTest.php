@@ -322,22 +322,34 @@ class ChatTest extends TestCase
             ->assertJsonPath('data.0.message', 'Halo Petugas, ini pesan uji.');
     }
 
-    public function test_petugas_cannot_access_chat_if_report_is_still_waiting_verification(): void
+    public function test_chat_is_available_only_for_allowed_report_statuses(): void
     {
-        $waitingReport = Laporan::create([
-            'nomor_laporan' => 'LAP-20261120-WAITING',
-            'id_pengguna' => $this->pengguna->id,
-            'kategori' => 'Kekerasan',
-            'status_penanganan' => 'Menunggu Verifikasi',
-            'assigned_petugas_id' => $this->petugas->id,
-        ]);
-
+        $penggunaToken = $this->pengguna->createToken('pengguna-token')->plainTextToken;
         $petugasToken = $this->petugas->createToken('petugas-token')->plainTextToken;
 
-        // Petugas hanya boleh mengakses status: 'Sedang Diproses', 'Diproses', 'Selesai'
-        $this->withToken($petugasToken)
-            ->getJson("/api/chat/laporan/{$waitingReport->id_laporan}")
-            ->assertNotFound();
+        foreach (['Sedang Diproses', 'Diproses', 'Selesai'] as $status) {
+            $this->laporan->update(['status_penanganan' => $status]);
+
+            $this->withToken($penggunaToken)
+                ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+                ->assertOk();
+
+            $this->withToken($petugasToken)
+                ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+                ->assertOk();
+        }
+
+        foreach (['Menunggu Verifikasi', 'Ditolak'] as $status) {
+            $this->laporan->update(['status_penanganan' => $status]);
+
+            $this->withToken($penggunaToken)
+                ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+                ->assertForbidden();
+
+            $this->withToken($petugasToken)
+                ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+                ->assertForbidden();
+        }
     }
 
     public function test_web_pelapor_can_access_chat_endpoints(): void
@@ -355,23 +367,25 @@ class ChatTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_admin_detail_laporan_contains_chat_button_above_penanganan_section(): void
+    public function test_web_pelapor_receives_forbidden_for_disallowed_report_status(): void
     {
-        $response = $this->actingAs($this->admin)
+        $this->laporan->update(['status_penanganan' => 'Menunggu Verifikasi']);
+
+        $this->actingAs($this->pengguna)
+            ->get("/pelapor/pengaduan/{$this->laporan->id_laporan}/chat")
+            ->assertForbidden();
+    }
+
+    public function test_admin_detail_laporan_renders_without_chat_or_internal_notes(): void
+    {
+        $this->actingAs($this->admin)
             ->get("/laporan/{$this->laporan->id_laporan}")
             ->assertOk()
-            ->assertSee('Buka Chat Petugas')
-            ->assertSee('Ruang Chat Laporan')
-            ->assertSee(route('laporan.chat', $this->laporan->id_laporan));
-
-        // Pastikan tombol chat berada sebelum section "Tindak Lanjut Laporan"
-        $content = $response->getContent();
-        $chatPos = strpos($content, 'Buka Chat Petugas');
-        $tindakLanjutPos = strpos($content, 'Tindak Lanjut Laporan');
-
-        $this->assertNotFalse($chatPos);
-        $this->assertNotFalse($tindakLanjutPos);
-        $this->assertLessThan($tindakLanjutPos, $chatPos);
+            ->assertSee('Tindak Lanjut Laporan')
+            ->assertDontSee('Buka Chat Petugas')
+            ->assertDontSee('Ruang Chat Laporan')
+            ->assertDontSee('Catatan internal Admin')
+            ->assertDontSee('Catatan internal Petugas');
     }
 
     public function test_pelapor_detail_laporan_contains_chat_button(): void
@@ -383,50 +397,27 @@ class ChatTest extends TestCase
             ->assertSee(route('pelapor.laporan.chat', $this->laporan->id_laporan));
     }
 
-    public function test_admin_can_access_report_chat_page(): void
+    public function test_admin_cannot_access_chat_api_or_web_route(): void
     {
         $this->actingAs($this->admin)
             ->get("/laporan/{$this->laporan->id_laporan}/chat")
-            ->assertOk()
-            ->assertSee('Chat Pelapor')
-            ->assertSee($this->laporan->nomor_laporan)
-            ->assertSee($this->pengguna->name);
-    }
+            ->assertNotFound();
 
-    public function test_admin_can_get_chat_session_in_emulator_mode(): void
-    {
-        Config::set('firebase.project_id', 'sapa-test-project');
-        Config::set('firebase.emulator.firestore_host', '127.0.0.1:8080');
-        Config::set('firebase.emulator.auth_host', '127.0.0.1:9099');
-        Config::set('firebase.web.api_key', 'AIzaSyFakeApiKeyForTesting');
-        Config::set('firebase.web.app_id', '1:123456789:web:abcdef');
+        $adminToken = $this->admin->createToken('admin-token')->plainTextToken;
+        $this->withToken($adminToken)
+            ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+            ->assertNotFound();
 
-        Http::fake([
-            'http://127.0.0.1:8080/v1/projects/sapa-test-project/databases/(default)/documents/chats/*' => Http::response([
-                'fields' => [
-                    'report_id' => ['integerValue' => (string) $this->laporan->id_laporan],
-                    'participants' => ['arrayValue' => ['values' => [
-                        ['stringValue' => 'sapa_admin_'.$this->admin->id],
-                        ['stringValue' => 'sapa_pengguna_'.$this->pengguna->id],
-                    ]]],
-                ],
-            ], 200),
-        ]);
-
-        $this->actingAs($this->admin)
-            ->postJson("/laporan/{$this->laporan->id_laporan}/chat/sesi")
-            ->assertOk()
-            ->assertJsonPath('status', 'success')
-            ->assertJsonPath('data.chat_id', (string) $this->laporan->id_laporan)
-            ->assertJsonPath('data.uid', 'sapa_admin_'.$this->admin->id)
-            ->assertJsonPath('data.role', 'admin');
+        $this->withToken($adminToken)
+            ->postJson("/api/chat/laporan/{$this->laporan->id_laporan}/sesi")
+            ->assertNotFound();
     }
 
     public function test_non_admin_cannot_access_admin_chat_page(): void
     {
-        // Pengguna biasa mencoba membuka rute admin chat
+        // URL chat Admin tidak tersedia untuk role apa pun.
         $this->actingAs($this->pengguna)
             ->get("/laporan/{$this->laporan->id_laporan}/chat")
-            ->assertRedirect(route('pelapor.home'));
+            ->assertNotFound();
     }
 }
