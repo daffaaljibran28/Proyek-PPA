@@ -54,6 +54,15 @@ class PelaporAuthTest extends TestCase
             ->assertSee('autocomplete="one-time-code"', false);
     }
 
+    public function test_registration_form_limits_nik_and_phone_input_lengths(): void
+    {
+        $this->get('/pelapor/register')
+            ->assertOk()
+            ->assertSee('maxlength="16"', false)
+            ->assertSee('id="no_hp" name="no_hp" type="tel" inputmode="numeric" maxlength="13"', false)
+            ->assertSee("nameInput.value = nameInput.value.replace(/[0-9]/g, '');", false);
+    }
+
     public function test_registration_rejects_names_with_numbers_or_symbols(): void
     {
         $response = $this->post('/pelapor/register', [
