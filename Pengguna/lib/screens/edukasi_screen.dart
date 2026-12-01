@@ -17,17 +17,39 @@ class EdukasiPage extends StatefulWidget {
 }
 
 class _EdukasiPageState extends State<EdukasiPage> {
-  late Future<List<Map<String, dynamic>>> _informasiFuture;
+  final ScrollController _scrollController = ScrollController();
+  final List<Map<String, dynamic>> _informasi = [];
+  int _currentPage = 0;
+  int _lastPage = 1;
+  int _requestGeneration = 0;
+  bool _isLoading = true;
+  bool _isRefreshing = false;
+  bool _isLoadingMore = false;
+  String? _initialError;
+  String? _loadMoreError;
+
+  bool get _hasMore => _currentPage < _lastPage;
 
   @override
   void initState() {
     super.initState();
-    _informasiFuture = _loadInformasi();
+    _scrollController.addListener(_loadMoreWhenNearEnd);
+    _loadInitialPage(showLoading: false);
   }
 
-  Future<List<Map<String, dynamic>>> _loadInformasi() async {
+  @override
+  void dispose() {
+    _requestGeneration++;
+    _scrollController
+      ..removeListener(_loadMoreWhenNearEnd)
+      ..dispose();
+    super.dispose();
+  }
+
+  Future<_InformationPage> _fetchInformationPage(int page) async {
     final response = await http.get(
-      Uri.parse('${AppTheme.apiUrl}/informasi'),
+      Uri.parse('${AppTheme.apiUrl}/informasi')
+          .replace(queryParameters: {'page': '$page'}),
       headers: const {'Accept': 'application/json'},
     );
 
@@ -39,28 +61,259 @@ class _EdukasiPageState extends State<EdukasiPage> {
     }
 
     final items = data['data'];
-    if (data['status'] != 'success' || items is! List) {
+    final currentPage = int.tryParse('${data['current_page']}');
+    final lastPage = int.tryParse('${data['last_page']}');
+    if (data['status'] != 'success' ||
+        items is! List ||
+        currentPage == null ||
+        lastPage == null) {
       throw const FormatException(
           'Format data informasi dari server tidak valid.');
     }
 
-    return items
-        .whereType<Map<String, dynamic>>()
-        .map((item) => Map<String, dynamic>.from(item))
-        .toList();
+    return _InformationPage(
+      items: items
+          .whereType<Map<String, dynamic>>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList(),
+      currentPage: currentPage,
+      lastPage: lastPage,
+    );
+  }
+
+  Future<void> _loadInitialPage({bool showLoading = true}) async {
+    final generation = ++_requestGeneration;
+    if (showLoading) {
+      setState(() {
+        _isLoading = true;
+        _isLoadingMore = false;
+        _loadMoreError = null;
+        _initialError = null;
+        _informasi.clear();
+        _currentPage = 0;
+        _lastPage = 1;
+      });
+    }
+
+    try {
+      final page = await _fetchInformationPage(1);
+      if (!mounted || generation != _requestGeneration) return;
+      setState(() {
+        _informasi
+          ..clear()
+          ..addAll(page.items);
+        _currentPage = page.currentPage;
+        _lastPage = page.lastPage;
+        _initialError = null;
+      });
+    } catch (error) {
+      if (!mounted || generation != _requestGeneration) return;
+      setState(() => _initialError = error.toString());
+    } finally {
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
   Future<void> _refresh() async {
-    final future = _loadInformasi();
-    setState(() => _informasiFuture = future);
-    await future;
+    final generation = ++_requestGeneration;
+    setState(() {
+      _isRefreshing = true;
+      _isLoading = false;
+      _isLoadingMore = false;
+      _loadMoreError = null;
+    });
+
+    try {
+      final page = await _fetchInformationPage(1);
+      if (!mounted || generation != _requestGeneration) return;
+      setState(() {
+        _informasi
+          ..clear()
+          ..addAll(page.items);
+        _currentPage = page.currentPage;
+        _lastPage = page.lastPage;
+        _initialError = null;
+      });
+    } catch (error) {
+      if (!mounted || generation != _requestGeneration) return;
+      if (_informasi.isEmpty) {
+        setState(() => _initialError = error.toString());
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Informasi gagal diperbarui.')),
+        );
+      }
+    } finally {
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _isRefreshing = false);
+      }
+    }
   }
 
-  String? _imageUrl(dynamic imagePath) {
+  void _loadMoreWhenNearEnd() {
+    if (!_scrollController.hasClients ||
+        _scrollController.position.extentAfter > 300) {
+      return;
+    }
+    _loadMore();
+  }
+
+  Future<void> _loadMore() async {
+    if (_isLoading ||
+        _isRefreshing ||
+        _isLoadingMore ||
+        _loadMoreError != null ||
+        !_hasMore) {
+      return;
+    }
+
+    final generation = _requestGeneration;
+    setState(() {
+      _isLoadingMore = true;
+      _loadMoreError = null;
+    });
+
+    try {
+      final page = await _fetchInformationPage(_currentPage + 1);
+      if (!mounted || generation != _requestGeneration) return;
+      setState(() {
+        _informasi.addAll(page.items);
+        _currentPage = page.currentPage;
+        _lastPage = page.lastPage;
+      });
+    } catch (error) {
+      if (!mounted || generation != _requestGeneration) return;
+      setState(() => _loadMoreError = error.toString());
+    } finally {
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _isLoadingMore = false);
+      }
+    }
+  }
+
+  int get _listItemCount {
+    if (_isLoading || _initialError != null || _informasi.isEmpty) return 5;
+    final hasFooter = _hasMore || _isLoadingMore || _loadMoreError != null;
+    return 4 + _informasi.length + (hasFooter ? 1 : 0);
+  }
+
+  Widget _listItem(BuildContext context, int index) {
+    switch (index) {
+      case 0:
+        return Text(
+          'Informasi & Edukasi',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: AppTheme.textDark,
+          ),
+        );
+      case 1:
+        return const SizedBox(height: 6);
+      case 2:
+        return Text(
+          'Artikel dan panduan yang diterbitkan oleh admin.',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 12,
+            height: 1.5,
+            color: AppTheme.textGrey,
+          ),
+        );
+      case 3:
+        return const SizedBox(height: 20);
+    }
+
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_initialError != null) {
+      return _messageCard(
+        icon: Icons.cloud_off_outlined,
+        message: 'Informasi belum dapat dimuat.',
+        detail: _initialError!,
+        action: TextButton.icon(
+          onPressed: () => _loadInitialPage(),
+          icon: const Icon(Icons.refresh),
+          label: const Text('Coba lagi'),
+        ),
+      );
+    }
+    if (_informasi.isEmpty) {
+      return _messageCard(
+        icon: Icons.menu_book_outlined,
+        message: 'Belum ada informasi atau edukasi.',
+        detail: 'Informasi yang diterbitkan admin akan tampil di sini.',
+      );
+    }
+
+    final articleIndex = index - 4;
+    if (articleIndex < _informasi.length) {
+      return _informationCard(_informasi[articleIndex]);
+    }
+    if (_loadMoreError != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Center(
+          child: TextButton.icon(
+            onPressed: () {
+              setState(() => _loadMoreError = null);
+              _loadMore();
+            },
+            icon: const Icon(Icons.refresh),
+            label: const Text('Gagal memuat. Coba lagi'),
+          ),
+        ),
+      );
+    }
+    if (_isLoadingMore) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 20),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Center(
+        child: Text(
+          'Gulir ke bawah untuk memuat artikel lainnya',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 11,
+            color: AppTheme.textGrey,
+          ),
+        ),
+      ),
+    );
+  }
+
+  String? _imageUrl(Map<String, dynamic> item) {
+    final apiUri = Uri.parse(AppTheme.apiUrl);
+    final imageUrl = item['gambar_url'];
+    final imageUri = imageUrl is String && imageUrl.isNotEmpty
+        ? Uri.tryParse(imageUrl)
+        : null;
+    if (imageUri != null &&
+        (imageUri.scheme == 'http' || imageUri.scheme == 'https') &&
+        imageUri.host == apiUri.host &&
+        imageUri.port == apiUri.port &&
+        imageUri.path.startsWith('/api/informasi/') &&
+        imageUri.path.endsWith('/gambar')) {
+      return imageUri.toString();
+    }
+
+    final imagePath = item['gambar'];
     if (imagePath is! String || imagePath.isEmpty) return null;
 
-    final apiUri = Uri.parse(AppTheme.apiUrl);
-    return apiUri.resolve('/storage/$imagePath').toString();
+    final cleanPath = imagePath.replaceFirst(RegExp(r'^/+'), '');
+    final storagePath = cleanPath.startsWith('storage/')
+        ? '/$cleanPath'
+        : '/storage/$cleanPath';
+    return apiUri.resolve(storagePath).toString();
   }
 
   Uri? _videoUri(Map<String, dynamic> item) {
@@ -146,64 +399,15 @@ class _EdukasiPageState extends State<EdukasiPage> {
   Widget build(BuildContext context) {
     return BaseLayout(
       showBackButton: true,
-      child: FutureBuilder<List<Map<String, dynamic>>>(
-        future: _informasiFuture,
-        builder: (context, snapshot) {
-          return RefreshIndicator(
-            onRefresh: _refresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-              children: [
-                Text(
-                  'Informasi & Edukasi',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.textDark,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Artikel dan panduan yang diterbitkan oleh admin.',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    height: 1.5,
-                    color: AppTheme.textGrey,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                if (snapshot.connectionState == ConnectionState.waiting)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 48),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (snapshot.hasError)
-                  _messageCard(
-                    icon: Icons.cloud_off_outlined,
-                    message: 'Informasi belum dapat dimuat.',
-                    detail: snapshot.error.toString(),
-                    action: TextButton.icon(
-                      onPressed: () {
-                        setState(() => _informasiFuture = _loadInformasi());
-                      },
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Coba lagi'),
-                    ),
-                  )
-                else if (snapshot.data!.isEmpty)
-                  _messageCard(
-                    icon: Icons.menu_book_outlined,
-                    message: 'Belum ada informasi atau edukasi.',
-                    detail:
-                        'Informasi yang diterbitkan admin akan tampil di sini.',
-                  )
-                else
-                  ...snapshot.data!.map(_informationCard),
-              ],
-            ),
-          );
-        },
+      child: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView.builder(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+          itemCount: _listItemCount,
+          itemBuilder: _listItem,
+        ),
       ),
     );
   }
@@ -250,7 +454,7 @@ class _EdukasiPageState extends State<EdukasiPage> {
       );
 
   Widget _informationCard(Map<String, dynamic> item) {
-    final imageUrl = _imageUrl(item['gambar']);
+    final imageUrl = _imageUrl(item);
     final videoUri = _videoUri(item);
     final date = _publishedDate(item['tanggal_publish']);
 
@@ -271,8 +475,30 @@ class _EdukasiPageState extends State<EdukasiPage> {
               width: double.infinity,
               height: 190,
               fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) =>
-                  const SizedBox.shrink(),
+              errorBuilder: (context, error, stackTrace) => Container(
+                width: double.infinity,
+                height: 190,
+                alignment: Alignment.center,
+                color: const Color(0xFFFFF1F4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.broken_image_outlined,
+                      color: AppTheme.primaryPink,
+                      size: 28,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Gambar tidak dapat dimuat',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        color: AppTheme.textGrey,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           Padding(
             padding: const EdgeInsets.all(16),
@@ -326,4 +552,16 @@ class _EdukasiPageState extends State<EdukasiPage> {
       ),
     );
   }
+}
+
+class _InformationPage {
+  const _InformationPage({
+    required this.items,
+    required this.currentPage,
+    required this.lastPage,
+  });
+
+  final List<Map<String, dynamic>> items;
+  final int currentPage;
+  final int lastPage;
 }

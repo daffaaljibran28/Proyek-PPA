@@ -355,7 +355,75 @@ class MobileApiTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $published->id)
-            ->assertJsonPath('data.0.judul', 'Konten terbit');
+            ->assertJsonPath('data.0.judul', 'Konten terbit')
+            ->assertJsonPath('current_page', 1)
+            ->assertJsonPath('last_page', 1)
+            ->assertJsonPath('per_page', 10)
+            ->assertJsonPath('total', 1);
+    }
+
+    public function test_mobile_information_is_paginated_by_ten_articles(): void
+    {
+        foreach (range(1, 12) as $index) {
+            Informasi::create([
+                'judul' => 'Edukasi '.$index,
+                'konten' => 'Konten '.$index,
+                'status' => 'published',
+                'tanggal_publish' => today(),
+            ]);
+        }
+
+        $this->getJson('/api/informasi?page=1')
+            ->assertOk()
+            ->assertJsonCount(10, 'data')
+            ->assertJsonPath('current_page', 1)
+            ->assertJsonPath('last_page', 2)
+            ->assertJsonPath('per_page', 10)
+            ->assertJsonPath('total', 12);
+
+        $this->getJson('/api/informasi?page=2')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('current_page', 2)
+            ->assertJsonPath('last_page', 2);
+    }
+
+    public function test_mobile_information_includes_a_url_for_uploaded_images(): void
+    {
+        Storage::fake('public');
+        $gambarPath = UploadedFile::fake()->image('edukasi.png')->store('informasi', 'public');
+        $published = Informasi::create([
+            'judul' => 'Gambar terbit',
+            'konten' => 'Informasi bergambar.',
+            'status' => 'published',
+            'tanggal_publish' => today(),
+            'gambar' => $gambarPath,
+        ]);
+
+        $this->getJson('/api/informasi')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $published->id)
+            ->assertJsonPath('data.0.gambar', $gambarPath)
+            ->assertJsonPath('data.0.gambar_url', 'http://localhost/api/informasi/'.$published->id.'/gambar');
+    }
+
+    public function test_mobile_information_image_endpoint_serves_the_image_with_cors_headers(): void
+    {
+        Storage::fake('public');
+        $gambarPath = UploadedFile::fake()->image('edukasi.png')->store('informasi', 'public');
+        $published = Informasi::create([
+            'judul' => 'Gambar terbit',
+            'konten' => 'Informasi bergambar.',
+            'status' => 'published',
+            'tanggal_publish' => today(),
+            'gambar' => $gambarPath,
+        ]);
+
+        $this->withHeader('Origin', 'http://localhost:5000')
+            ->get('/api/informasi/'.$published->id.'/gambar')
+            ->assertOk()
+            ->assertHeader('content-type', 'image/png')
+            ->assertHeader('access-control-allow-origin', 'http://localhost:5000');
     }
 
     public function test_mobile_information_includes_a_url_for_uploaded_videos(): void
