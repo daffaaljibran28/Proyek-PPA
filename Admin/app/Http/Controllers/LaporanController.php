@@ -211,6 +211,16 @@ class LaporanController extends Controller
             ],
             'catatan_admin' => ['nullable', 'string', 'max:5000'],
             'pesan_pelapor' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'status_penanganan.required' => 'Pilih keputusan admin terlebih dahulu.',
+            'status_penanganan.in' => 'Keputusan admin tidak valid. Silakan pilih keputusan yang tersedia.',
+            'status.required' => 'Pilih keputusan admin terlebih dahulu.',
+            'status.in' => 'Keputusan admin tidak valid. Silakan pilih keputusan yang tersedia.',
+            'assigned_petugas_id.required_if' => 'Pilih Petugas aktif terlebih dahulu untuk memproses laporan.',
+            'assigned_petugas_id.integer' => 'Petugas yang dipilih tidak valid. Silakan pilih ulang.',
+            'assigned_petugas_id.exists' => 'Petugas yang dipilih tidak tersedia atau sudah tidak aktif. Silakan pilih Petugas lain.',
+            'catatan_admin.max' => 'Catatan admin tidak boleh lebih dari 5.000 karakter.',
+            'pesan_pelapor.max' => 'Pesan untuk pelapor tidak boleh lebih dari 2.000 karakter.',
         ]);
 
         if (isset($validated['status_penanganan'], $validated['status'])

@@ -58,9 +58,9 @@ class AdminLaporanWorkflowTest extends TestCase
         $nonPetugas = $this->createUser('workflow-non-petugas@example.test');
 
         foreach ([
-            ['email' => null, 'id' => null],
-            ['email' => $inactivePetugas->email, 'id' => $inactivePetugas->id],
-            ['email' => $nonPetugas->email, 'id' => $nonPetugas->id],
+            ['email' => null, 'id' => null, 'message' => 'Pilih Petugas aktif terlebih dahulu untuk memproses laporan.'],
+            ['email' => $inactivePetugas->email, 'id' => $inactivePetugas->id, 'message' => 'Petugas yang dipilih tidak tersedia atau sudah tidak aktif. Silakan pilih Petugas lain.'],
+            ['email' => $nonPetugas->email, 'id' => $nonPetugas->id, 'message' => 'Petugas yang dipilih tidak tersedia atau sudah tidak aktif. Silakan pilih Petugas lain.'],
         ] as $case) {
             $pelapor = $this->createUser('workflow-failed-owner-'.uniqid().'@example.test');
             $history = $this->initialHistory();
@@ -75,7 +75,9 @@ class AdminLaporanWorkflowTest extends TestCase
                 ->put(route('laporan.update-status', $report->id_laporan), $payload);
 
             $response->assertRedirect(route('laporan.show', $report->id_laporan))
-                ->assertSessionHasErrors('assigned_petugas_id');
+                ->assertSessionHasErrors([
+                    'assigned_petugas_id' => $case['message'],
+                ]);
             $this->assertDatabaseHas('laporan', [
                 'id_laporan' => $report->id_laporan,
                 'status_penanganan' => 'Menunggu Verifikasi',

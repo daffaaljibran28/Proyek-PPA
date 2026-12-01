@@ -103,11 +103,12 @@
                         @method('PUT')
                         <div>
                             <label for="status_penanganan" class="mb-1 block text-xs font-bold text-gray-700">Keputusan Admin</label>
-                            <select id="status_penanganan" name="status_penanganan" required class="w-full rounded-xl border-gray-200 p-3 text-xs focus:border-rose-500 focus:ring-rose-500">
+                            <select id="status_penanganan" name="status_penanganan" required oninvalid="event.preventDefault(); document.getElementById('statusPenangananClientError').classList.remove('hidden')" onchange="document.getElementById('statusPenangananClientError').classList.add('hidden')" class="w-full rounded-xl border-gray-200 p-3 text-xs focus:border-rose-500 focus:ring-rose-500">
                                 <option value="">Pilih keputusan</option>
                                 <option value="Sedang Diproses" @selected(old('status_penanganan') === 'Sedang Diproses')>Verifikasi dan tugaskan Petugas</option>
                                 <option value="Ditolak" @selected(old('status_penanganan') === 'Ditolak')>Tolak laporan</option>
                             </select>
+                            <p id="statusPenangananClientError" class="mt-1 hidden text-xs text-rose-600">Silakan pilih keputusan admin terlebih dahulu.</p>
                             @error('status_penanganan')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror
                         </div>
 
@@ -134,7 +135,7 @@
                         @method('PATCH')
                         <div>
                             <label for="assigned_petugas_id" class="mb-1 block text-xs font-bold text-gray-700">Petugas aktif</label>
-                            <select id="assigned_petugas_id" name="assigned_petugas_id" required class="w-full rounded-xl border-gray-200 p-3 text-xs focus:border-rose-500 focus:ring-rose-500">
+                            <select id="assigned_petugas_id" name="assigned_petugas_id" required oninvalid="event.preventDefault(); document.getElementById('assignedPetugasClientError').classList.remove('hidden')" onchange="document.getElementById('assignedPetugasClientError').classList.add('hidden')" class="w-full rounded-xl border-gray-200 p-3 text-xs focus:border-rose-500 focus:ring-rose-500">
                                 <option value="">Pilih Petugas</option>
                                 @foreach ($petugasAktif as $petugas)
                                     <option value="{{ $petugas->id }}" @selected((string) old('assigned_petugas_id') === (string) $petugas->id)>
@@ -142,6 +143,7 @@
                                     </option>
                                 @endforeach
                             </select>
+                            <p id="assignedPetugasClientError" class="mt-1 hidden text-xs text-rose-600">Silakan pilih Petugas aktif terlebih dahulu.</p>
                             @error('assigned_petugas_id')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror
                         </div>
                         <button type="submit" class="w-full rounded-xl bg-rose-500 py-2.5 text-xs font-bold text-white hover:bg-rose-600">Tetapkan Petugas</button>
