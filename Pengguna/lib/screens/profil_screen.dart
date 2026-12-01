@@ -39,8 +39,9 @@ class _ProfilPageState extends State<ProfilPage> {
 
     final formKey = GlobalKey<FormState>();
     final namaController = TextEditingController(text: UserSession.name);
-    final emailController = TextEditingController(text: UserSession.email);
     final noHpController = TextEditingController(text: _noHp);
+    final alamatController = TextEditingController(
+        text: (UserSession.currentUser?['alamat'] ?? '').toString());
     var sedangMenyimpan = false;
 
     await showDialog<void>(
@@ -65,20 +66,6 @@ class _ProfilPageState extends State<ProfilPage> {
                   }),
                   const SizedBox(height: 12),
                   _formField(
-                    emailController,
-                    'Email',
-                    keyboardType: TextInputType.emailAddress,
-                    validator: (value) {
-                      if (value == null ||
-                          !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-                              .hasMatch(value.trim())) {
-                        return 'Masukkan email yang valid';
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  _formField(
                     noHpController,
                     'Nomor HP / WhatsApp',
                     keyboardType: TextInputType.phone,
@@ -87,6 +74,22 @@ class _ProfilPageState extends State<ProfilPage> {
                       if (nomor.isNotEmpty &&
                           (nomor.length < 10 || nomor.length > 13)) {
                         return 'Nomor harus 10 sampai 13 digit';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  _formField(
+                    alamatController,
+                    'Alamat',
+                    keyboardType: TextInputType.streetAddress,
+                    maxLines: 2,
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'Alamat wajib diisi';
+                      }
+                      if (value.trim().length > 2000) {
+                        return 'Alamat maksimal 2.000 karakter';
                       }
                       return null;
                     },
@@ -113,8 +116,8 @@ class _ProfilPageState extends State<ProfilPage> {
                           headers: UserSession.authHeaders(json: true),
                           body: jsonEncode({
                             'name': namaController.text.trim(),
-                            'email': emailController.text.trim(),
                             'no_hp': noHpController.text.trim(),
+                            'alamat': alamatController.text.trim(),
                           }),
                         );
                         final data = jsonDecode(response.body);
@@ -157,8 +160,8 @@ class _ProfilPageState extends State<ProfilPage> {
       ),
     );
     namaController.dispose();
-    emailController.dispose();
     noHpController.dispose();
+    alamatController.dispose();
   }
 
   Future<void> _gantiPassword() async {
@@ -296,11 +299,13 @@ class _ProfilPageState extends State<ProfilPage> {
     TextEditingController controller,
     String label, {
     TextInputType? keyboardType,
+    int maxLines = 1,
     String? Function(String?)? validator,
   }) =>
       TextFormField(
         controller: controller,
         keyboardType: keyboardType,
+        maxLines: maxLines,
         validator: validator,
         style: GoogleFonts.plusJakartaSans(fontSize: 13),
         decoration: InputDecoration(
@@ -338,95 +343,6 @@ class _ProfilPageState extends State<ProfilPage> {
           ),
         ),
       );
-
-  void _bukaPrivasi() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        height: MediaQuery.of(context).size.height * 0.65,
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 28),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        child: ListView(
-          children: [
-            Text(
-              'Privasi & Keamanan',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.textDark,
-              ),
-            ),
-            const SizedBox(height: 12),
-            _privacyText(
-              'Data laporan',
-              'Informasi yang Anda kirim digunakan untuk membantu pencatatan dan penanganan laporan oleh petugas berwenang.',
-            ),
-            _privacyText(
-              'Jaga keamanan akun',
-              'Gunakan password yang kuat, jangan membagikan kode atau password, dan keluar dari akun pada perangkat bersama.',
-            ),
-            _privacyText(
-              'Jaga kerahasiaan',
-              'Hindari membagikan kronologi, identitas, atau bukti kepada pihak lain tanpa pertimbangan keamanan dan persetujuan korban.',
-            ),
-            _privacyText(
-              'Butuh bantuan segera?',
-              'Gunakan menu Bantuan Darurat atau hubungi SAPA 129 dan Polisi 110 jika keselamatan sedang terancam.',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _privacyText(String title, String description) => Padding(
-        padding: const EdgeInsets.only(bottom: 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.primaryPink,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              description,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                height: 1.5,
-                color: AppTheme.textGrey,
-              ),
-            ),
-          ],
-        ),
-      );
-
-  void _bukaTentang() {
-    showAboutDialog(
-      context: context,
-      applicationName: 'Sahabat PPA',
-      applicationVersion: '1.0.0',
-      applicationIcon: const CircleAvatar(
-        backgroundColor: AppTheme.primaryPink,
-        child: Icon(Icons.favorite, color: Colors.white),
-      ),
-      children: [
-        Text(
-          'Sahabat PPA membantu pengguna memperoleh informasi, membuat laporan, dan memantau tindak lanjut terkait perlindungan perempuan dan anak.',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, height: 1.5),
-        ),
-      ],
-    );
-  }
 
   void _keluarAkun() {
     showDialog<void>(
@@ -569,20 +485,6 @@ class _ProfilPageState extends State<ProfilPage> {
                   title: 'Ganti Password',
                   subtitle: 'Perbarui keamanan akun Anda',
                   onTap: _gantiPassword,
-                ),
-                const Divider(height: 1, indent: 56),
-                _menuItem(
-                  icon: Icons.shield_outlined,
-                  title: 'Kebijakan Privasi & Keamanan',
-                  subtitle: 'Informasi penggunaan dan perlindungan data',
-                  onTap: _bukaPrivasi,
-                ),
-                const Divider(height: 1, indent: 56),
-                _menuItem(
-                  icon: Icons.info_outline,
-                  title: 'Tentang Aplikasi SAPA',
-                  subtitle: 'Tujuan dan versi aplikasi',
-                  onTap: _bukaTentang,
                 ),
                 const Divider(height: 1, indent: 56),
                 _menuItem(

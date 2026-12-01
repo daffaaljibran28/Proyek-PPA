@@ -243,8 +243,8 @@ class MobileApiController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('user', 'email')->ignore($user->id)],
             'no_hp' => ['nullable', 'string', 'min:10', 'max:20', Rule::unique('user', 'no_hp')->ignore($user->id)],
+            'alamat' => ['required', 'string', 'max:2000'],
         ]);
 
         $user->fill($validated)->save();

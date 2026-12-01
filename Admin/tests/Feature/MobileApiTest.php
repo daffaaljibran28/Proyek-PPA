@@ -463,10 +463,19 @@ class MobileApiTest extends TestCase
 
         $this->withToken($token)->putJson("/api/pengguna/{$owner->id}/profil", [
             'name' => 'Nama Baru',
-            'email' => 'baru@example.test',
+            'email' => 'email-tidak-boleh-diubah@example.test',
             'no_hp' => '081234567891',
+            'alamat' => 'Alamat rumah baru',
         ])->assertOk()
-            ->assertJsonPath('data.name', 'Nama Baru');
+            ->assertJsonPath('data.name', 'Nama Baru')
+            ->assertJsonPath('data.no_hp', '081234567891')
+            ->assertJsonPath('data.alamat', 'Alamat rumah baru')
+            ->assertJsonPath('data.email', 'owner@example.test');
+        $this->assertDatabaseHas('user', [
+            'id' => $owner->id,
+            'email' => 'owner@example.test',
+            'alamat' => 'Alamat rumah baru',
+        ]);
 
         $this->withToken($token)->putJson("/api/pengguna/{$owner->id}/password", [
             'password_lama' => 'password123',

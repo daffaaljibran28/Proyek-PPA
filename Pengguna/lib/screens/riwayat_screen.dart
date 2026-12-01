@@ -117,121 +117,42 @@ class _RiwayatPageState extends State<RiwayatPage> {
     if (status != 'Menunggu Verifikasi') return;
 
     final idLaporan = item['id_laporan'] ?? item['id'];
-    final kategoriController =
-        TextEditingController(text: (item['kategori'] ?? '').toString());
-    final lokasiController = TextEditingController(
-      text: (item['lokasi_kejadian'] ?? item['lokasi'] ?? '').toString(),
-    );
-    final kronologiController =
-        TextEditingController(text: (item['kronologi'] ?? '').toString());
-
-    await showDialog<void>(
+    final perubahan = await showDialog<Map<String, String>>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Edit Laporan',
-          style: GoogleFonts.plusJakartaSans(
-            fontWeight: FontWeight.bold,
-            color: AppTheme.primaryPink,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: kategoriController,
-                style: GoogleFonts.plusJakartaSans(fontSize: 13),
-                decoration: const InputDecoration(
-                  labelText: 'Kategori Kejadian',
-                  border: OutlineInputBorder(),
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: lokasiController,
-                style: GoogleFonts.plusJakartaSans(fontSize: 13),
-                decoration: const InputDecoration(
-                  labelText: 'Lokasi Kejadian',
-                  border: OutlineInputBorder(),
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: kronologiController,
-                maxLines: 3,
-                style: GoogleFonts.plusJakartaSans(fontSize: 13),
-                decoration: const InputDecoration(
-                  labelText: 'Kronologi Singkat',
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.all(12),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal', style: TextStyle(color: Colors.grey)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryPink,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
-            ),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              setState(() => _loading = true);
-
-              try {
-                final res = await http.put(
-                  Uri.parse('${AppTheme.apiUrl}/laporan/$idLaporan'),
-                  headers: UserSession.authHeaders(json: true),
-                  body: jsonEncode({
-                    'kategori': kategoriController.text,
-                    'lokasi': lokasiController.text,
-                    'kronologi': kronologiController.text,
-                  }),
-                );
-
-                if (res.statusCode == 200 && mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Laporan berhasil diperbarui!'),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                } else if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                          'Laporan tidak dapat diedit pada status saat ini.'),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              } catch (_) {}
-
-              _ambilRiwayat();
-            },
-            child: const Text('Simpan Perubahan',
-                style: TextStyle(color: Colors.white)),
-          ),
-        ],
+      builder: (_) => _EditLaporanDialog(
+        kategori: (item['kategori'] ?? '').toString(),
+        lokasi: (item['lokasi_kejadian'] ?? item['lokasi'] ?? '').toString(),
+        kronologi: (item['kronologi'] ?? '').toString(),
       ),
     );
+    if (perubahan == null || !mounted) return;
 
-    kategoriController.dispose();
-    lokasiController.dispose();
-    kronologiController.dispose();
+    setState(() => _loading = true);
+    try {
+      final res = await http.put(
+        Uri.parse('${AppTheme.apiUrl}/laporan/$idLaporan'),
+        headers: UserSession.authHeaders(json: true),
+        body: jsonEncode(perubahan),
+      );
+
+      if (res.statusCode == 200 && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Laporan berhasil diperbarui!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Laporan tidak dapat diedit pada status saat ini.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (_) {}
+
+    if (mounted) _ambilRiwayat();
   }
 
   @override
@@ -388,6 +309,125 @@ class _RiwayatPageState extends State<RiwayatPage> {
                     );
                   },
                 ),
+    );
+  }
+}
+
+class _EditLaporanDialog extends StatefulWidget {
+  const _EditLaporanDialog({
+    required this.kategori,
+    required this.lokasi,
+    required this.kronologi,
+  });
+
+  final String kategori;
+  final String lokasi;
+  final String kronologi;
+
+  @override
+  State<_EditLaporanDialog> createState() => _EditLaporanDialogState();
+}
+
+class _EditLaporanDialogState extends State<_EditLaporanDialog> {
+  late final TextEditingController _kategoriController;
+  late final TextEditingController _lokasiController;
+  late final TextEditingController _kronologiController;
+
+  @override
+  void initState() {
+    super.initState();
+    _kategoriController = TextEditingController(text: widget.kategori);
+    _lokasiController = TextEditingController(text: widget.lokasi);
+    _kronologiController = TextEditingController(text: widget.kronologi);
+  }
+
+  @override
+  void dispose() {
+    _kategoriController.dispose();
+    _lokasiController.dispose();
+    _kronologiController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        'Edit Laporan',
+        style: GoogleFonts.plusJakartaSans(
+          fontWeight: FontWeight.bold,
+          color: AppTheme.primaryPink,
+        ),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _kategoriController,
+              style: GoogleFonts.plusJakartaSans(fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Kategori Kejadian',
+                border: OutlineInputBorder(),
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _lokasiController,
+              style: GoogleFonts.plusJakartaSans(fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Lokasi Kejadian',
+                border: OutlineInputBorder(),
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _kronologiController,
+              maxLines: 3,
+              style: GoogleFonts.plusJakartaSans(fontSize: 13),
+              decoration: const InputDecoration(
+                labelText: 'Kronologi Singkat',
+                border: OutlineInputBorder(),
+                contentPadding: EdgeInsets.all(12),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusScope.of(context).unfocus();
+            Navigator.pop(context);
+          },
+          child: const Text('Batal', style: TextStyle(color: Colors.grey)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.primaryPink,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          onPressed: () {
+            FocusScope.of(context).unfocus();
+            Navigator.pop(context, {
+              'kategori': _kategoriController.text,
+              'lokasi': _lokasiController.text,
+              'kronologi': _kronologiController.text,
+            });
+          },
+          child: const Text(
+            'Simpan Perubahan',
+            style: TextStyle(color: Colors.white),
+          ),
+        ),
+      ],
     );
   }
 }
