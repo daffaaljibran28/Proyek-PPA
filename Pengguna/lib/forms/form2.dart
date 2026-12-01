@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -26,8 +28,11 @@ class Form2Page extends StatefulWidget {
 }
 
 class _Form2PageState extends State<Form2Page> {
+  static const int _maksUkuranFotoBytes = 3 * 1024 * 1024;
   final ImagePicker _imagePicker = ImagePicker();
   final List<XFile> _listFoto = [];
+  Timer? _timerPeringatanUkuranFoto;
+  bool _peringatanUkuranFoto = false;
 
   void _tampilkanPesanMaksimal() {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -39,6 +44,24 @@ class _Form2PageState extends State<Form2Page> {
         backgroundColor: Colors.redAccent,
       ),
     );
+  }
+
+  void _tampilkanPeringatanUkuranFoto() {
+    _timerPeringatanUkuranFoto?.cancel();
+    setState(() => _peringatanUkuranFoto = true);
+    _timerPeringatanUkuranFoto = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      setState(() => _peringatanUkuranFoto = false);
+      _timerPeringatanUkuranFoto = null;
+    });
+  }
+
+  void _sembunyikanPeringatanUkuranFoto() {
+    _timerPeringatanUkuranFoto?.cancel();
+    _timerPeringatanUkuranFoto = null;
+    if (_peringatanUkuranFoto) {
+      setState(() => _peringatanUkuranFoto = false);
+    }
   }
 
   void _bukaPilihFoto() {
@@ -78,17 +101,10 @@ class _Form2PageState extends State<Form2Page> {
     try {
       final List<XFile> hasil;
       if (sumber == ImageSource.gallery) {
-        hasil = await _imagePicker.pickMultiImage(
-          imageQuality: 80,
-          maxWidth: 1600,
-          maxHeight: 1600,
-        );
+        hasil = await _imagePicker.pickMultiImage();
       } else {
         final foto = await _imagePicker.pickImage(
           source: ImageSource.camera,
-          imageQuality: 80,
-          maxWidth: 1600,
-          maxHeight: 1600,
         );
         hasil = foto == null ? [] : [foto];
       }
@@ -115,12 +131,27 @@ class _Form2PageState extends State<Form2Page> {
 
       if (fotoValid.isEmpty) return;
 
+      final fotoDalamBatas = <XFile>[];
+      for (final foto in fotoValid) {
+        if (await foto.length() <= _maksUkuranFotoBytes) {
+          fotoDalamBatas.add(foto);
+        }
+      }
+
+      if (!mounted) return;
+      if (fotoDalamBatas.length < fotoValid.length) {
+        _tampilkanPeringatanUkuranFoto();
+      } else {
+        _sembunyikanPeringatanUkuranFoto();
+      }
+      if (fotoDalamBatas.isEmpty) return;
+
       final slotTersedia = 3 - _listFoto.length;
       setState(() {
-        _listFoto.addAll(fotoValid.take(slotTersedia));
+        _listFoto.addAll(fotoDalamBatas.take(slotTersedia));
       });
 
-      if (fotoValid.length > slotTersedia) {
+      if (fotoDalamBatas.length > slotTersedia) {
         _tampilkanPesanMaksimal();
       }
     } catch (e) {
@@ -133,6 +164,12 @@ class _Form2PageState extends State<Form2Page> {
         ),
       );
     }
+  }
+
+  @override
+  void dispose() {
+    _timerPeringatanUkuranFoto?.cancel();
+    super.dispose();
   }
 
   void _hapusFoto(int index) {
@@ -171,7 +208,7 @@ class _Form2PageState extends State<Form2Page> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Pilih Foto Bukti',
+                    'Pilih Bukti Foto',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
@@ -180,7 +217,7 @@ class _Form2PageState extends State<Form2Page> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'JPG, JPEG, atau PNG\nPilih dari galeri atau kamera',
+                    'JPG, JPEG, atau PNG\nMaksimal 3 MB\nPilih dari galeri atau kamera',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 11,
@@ -193,6 +230,38 @@ class _Form2PageState extends State<Form2Page> {
             ),
           ),
 
+          if (_peringatanUkuranFoto) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF1F2),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Color(0xFFBE123C),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Ukuran foto melebihi batas maksimal. Silakan pilih foto dengan ukuran yang lebih kecil.',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        color: const Color(0xFF9F1239),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Text(
             'Terpilih: ${_listFoto.length} / 3 foto',

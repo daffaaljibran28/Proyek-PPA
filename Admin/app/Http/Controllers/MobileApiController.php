@@ -72,7 +72,7 @@ class MobileApiController extends Controller
             'tanggal_kejadian' => ['required', 'date'],
             'kronologi' => ['required', 'string', 'max:10000'],
             'bukti_lampiran' => ['nullable', 'array', 'max:3'],
-            'bukti_lampiran.*' => ['image', 'max:2048'],
+            'bukti_lampiran.*' => ['image', 'max:3072'],
         ]);
 
         $report = Laporan::create([

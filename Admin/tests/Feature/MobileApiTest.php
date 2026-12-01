@@ -233,6 +233,41 @@ class MobileApiTest extends TestCase
             ->assertJsonMissingPath('data.0.riwayat_status');
     }
 
+    public function test_mobile_report_evidence_size_limit_is_three_megabytes(): void
+    {
+        Storage::fake('local');
+        $owner = $this->createUser('evidence-size-owner@example.test');
+        $token = $owner->createToken('flutter-app')->plainTextToken;
+        $reportData = [
+            'kategori' => 'Kekerasan',
+            'sebagai' => 'Korban',
+            'lokasi_kejadian' => 'Bandung',
+            'tanggal_kejadian' => '2026-11-01',
+            'kronologi' => 'Laporan untuk pengujian.',
+        ];
+        $png = base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII='
+        );
+        $fileWithSize = static function (string $name, int $size) use ($png): UploadedFile {
+            return UploadedFile::fake()->createWithContent(
+                $name,
+                $png.str_repeat("\0", $size - strlen($png))
+            );
+        };
+
+        $this->withToken($token)->post('/api/lapor', $reportData + [
+            'bukti_lampiran' => [
+                $fileWithSize('bukti.png', 3072 * 1024),
+            ],
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $this->withToken($token)->post('/api/lapor', $reportData + [
+            'bukti_lampiran' => [
+                $fileWithSize('bukti-besar.png', 3072 * 1024 + 1),
+            ],
+        ], ['Accept' => 'application/json'])->assertUnprocessable();
+    }
+
     public function test_mobile_owner_can_load_private_evidence_but_other_users_cannot(): void
     {
         Storage::fake('local');
