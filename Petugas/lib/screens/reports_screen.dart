@@ -10,6 +10,7 @@ import '../models/laporan.dart';
 import '../models/petugas_user.dart';
 import '../petugas_api.dart';
 import '../petugas_session.dart';
+import '../widgets/petugas_navigation_bar.dart';
 import 'account_screen.dart';
 import 'notifications_screen.dart';
 import 'report_detail_screen.dart';
@@ -479,8 +480,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: _ReportsNavigation(
+      bottomNavigationBar: PetugasNavigationBar(
+        selectedTab: PetugasNavigationTab.reports,
         onDashboard: () => Navigator.of(context).pop(),
+        onReports: () {},
         onAccount: _openAccount,
       ),
     );
@@ -859,89 +862,6 @@ class _ErrorState extends StatelessWidget {
               style: FilledButton.styleFrom(
                 backgroundColor: AppTheme.primaryPink,
                 foregroundColor: Colors.white,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ReportsNavigation extends StatelessWidget {
-  const _ReportsNavigation({
-    required this.onDashboard,
-    required this.onAccount,
-  });
-
-  final VoidCallback onDashboard;
-  final VoidCallback onAccount;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 68,
-      decoration: const BoxDecoration(
-        color: AppTheme.headerPink,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _NavigationItem(
-            icon: Icons.home_rounded,
-            label: 'Dashboard',
-            onTap: onDashboard,
-          ),
-          const _NavigationItem(
-            icon: Icons.description_outlined,
-            label: 'Laporan',
-            selected: true,
-          ),
-          _NavigationItem(
-            icon: Icons.person_outline,
-            label: 'Akun',
-            onTap: onAccount,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _NavigationItem extends StatelessWidget {
-  const _NavigationItem({
-    required this.icon,
-    required this.label,
-    this.selected = false,
-    this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = selected ? Colors.white : Colors.white.withAlpha(153);
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: SizedBox(
-        width: 96,
-        height: 68,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: color, size: 26),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: color,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
           ],
