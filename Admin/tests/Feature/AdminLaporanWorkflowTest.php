@@ -479,7 +479,7 @@ class AdminLaporanWorkflowTest extends TestCase
         $this->assertSame(0, DB::table('notifications')->count());
     }
 
-    public function test_admin_report_details_show_internal_notes_for_every_status(): void
+    public function test_admin_report_details_do_not_display_legacy_notes_for_any_status(): void
     {
         $admin = $this->createUser('workflow-notes-admin@example.test', 'admin');
         $pelapor = $this->createUser('workflow-notes-owner@example.test');
@@ -502,14 +502,10 @@ class AdminLaporanWorkflowTest extends TestCase
             $this->actingAs($admin)
                 ->get(route('laporan.show', $report->id_laporan))
                 ->assertOk()
-                ->assertSeeInOrder([
-                    'id="catatan-admin-heading"',
-                    'Catatan internal Admin',
-                    $adminNote,
-                    'id="catatan-petugas-heading"',
-                    'Catatan internal Petugas',
-                    $petugasNote,
-                ], false)
+                ->assertDontSee('Catatan internal Admin')
+                ->assertDontSee('Catatan internal Petugas')
+                ->assertDontSee($adminNote)
+                ->assertDontSee($petugasNote)
                 ->assertDontSee('Pesan untuk Pelapor');
         }
     }

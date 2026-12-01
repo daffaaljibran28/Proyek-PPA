@@ -37,6 +37,7 @@ class User extends Authenticatable
         'role',
         'password',
         'is_active',
+        'email_verified_at',
     ];
 
     /**

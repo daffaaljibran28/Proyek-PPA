@@ -6,7 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../theme.dart';
 import '../widgets/header.dart';
 import '../forms/form1.dart';
-import '../screens/progres_screen.dart';
+import '../screens/detail_screen.dart';
 import '../screens/edukasi_screen.dart';
 
 class HomePage extends StatefulWidget {
@@ -396,7 +396,7 @@ class _HomePageState extends State<HomePage> {
                           context,
                           MaterialPageRoute(
                               builder: (_) =>
-                                  ProgresPage(laporan: _laporanTerakhir!))),
+                                  DetailPage(laporan: _laporanTerakhir!))),
                       child: Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(

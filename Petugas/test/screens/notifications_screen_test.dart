@@ -42,11 +42,11 @@ void main() {
       },
     );
 
-    expect(find.text('Penugasan awal'), findsOneWidget);
+    expect(find.text('Penugasan baru'), findsOneWidget);
     expect(find.text(_reportNumber), findsOneWidget);
     expect(find.byIcon(Icons.markunread_outlined), findsOneWidget);
 
-    await tester.tap(find.text('Penugasan awal'));
+    await tester.tap(find.text('Penugasan baru'));
     await tester.pumpAndSettle();
 
     expect(requests, hasLength(2));

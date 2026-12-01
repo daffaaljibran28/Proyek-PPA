@@ -5,12 +5,14 @@ namespace Tests\Feature;
 use App\Models\Informasi;
 use App\Models\Laporan;
 use App\Models\User;
+use App\Mail\VerificationOtpMail;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -20,6 +22,7 @@ class MobileApiTest extends TestCase
 
     public function test_registration_and_login_issue_a_mobile_token(): void
     {
+        Mail::fake();
         $registration = $this->postJson('/api/register', [
             'name' => 'Pelapor Uji',
             'nik' => '3201010101010001',
@@ -30,8 +33,34 @@ class MobileApiTest extends TestCase
             'password' => 'password123',
         ]);
         $registration->assertCreated()
-            ->assertJsonPath('data.role', 'pengguna')
-            ->assertJsonMissingPath('data.password');
+            ->assertJsonPath('data.email', 'pelapor@example.test');
+        $this->assertDatabaseHas('user', [
+            'email' => 'pelapor@example.test',
+            'email_verified_at' => null,
+        ]);
+        Mail::assertSent(VerificationOtpMail::class);
+        $otp = Mail::sent(VerificationOtpMail::class)->first()->otp;
+        $storedOtp = \App\Models\EmailVerificationOtp::where('email', 'pelapor@example.test')->firstOrFail();
+        $this->assertTrue(Hash::check($otp, $storedOtp->otp));
+        $this->assertTrue($storedOtp->expires_at->isFuture());
+
+        $this->postJson('/api/login', [
+            'email' => '081234567890',
+            'password' => 'password123',
+        ])->assertForbidden()
+            ->assertJsonPath('code', 'EMAIL_NOT_VERIFIED')
+            ->assertJsonPath('data.otp_sent', true);
+        $otp = Mail::sent(VerificationOtpMail::class)->last()->otp;
+        $storedOtp = \App\Models\EmailVerificationOtp::where('email', 'pelapor@example.test')->firstOrFail();
+        $this->assertTrue(Hash::check($otp, $storedOtp->otp));
+
+        $this->postJson('/api/email-verification/verify-otp', [
+            'email' => 'pelapor@example.test',
+            'otp' => $otp,
+        ])->assertOk();
+        $this->assertDatabaseMissing('email_verification_otps', [
+            'email' => 'pelapor@example.test',
+        ]);
 
         $this->postJson('/api/login', [
             'email' => '081234567890',
@@ -102,14 +131,20 @@ class MobileApiTest extends TestCase
 
         Laporan::where('id_laporan', $reportId)->update([
             'catatan_admin' => 'Rahasia internal petugas.',
+            'catatan_petugas' => 'Catatan Petugas rahasia.',
+            'pesan_pelapor' => 'Pesan Pelapor lama.',
         ]);
         $reportList = $this->withToken($token)->getJson('/api/riwayat')
             ->assertOk()
-            ->assertJsonMissingPath('data.0.catatan_admin');
+            ->assertJsonMissingPath('data.0.catatan_admin')
+            ->assertJsonMissingPath('data.0.catatan_petugas')
+            ->assertJsonMissingPath('data.0.pesan_pelapor');
         $reportList->assertDontSee('Rahasia internal petugas.');
         $latestReport = $this->withToken($token)->getJson('/api/laporan-terakhir')
             ->assertOk()
-            ->assertJsonMissingPath('data.catatan_admin');
+            ->assertJsonMissingPath('data.catatan_admin')
+            ->assertJsonMissingPath('data.catatan_petugas')
+            ->assertJsonMissingPath('data.pesan_pelapor');
         $latestReport->assertDontSee('Rahasia internal petugas.');
 
         $this->withToken($token)->getJson("/api/notifikasi/{$owner->id}")
@@ -117,13 +152,16 @@ class MobileApiTest extends TestCase
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.status_penanganan', 'Menunggu Verifikasi')
             ->assertJsonPath('data.0.pesan', 'Laporan Anda telah diterima dan menunggu verifikasi.')
-            ->assertJsonMissingPath('data.0.catatan_admin');
+            ->assertJsonMissingPath('data.0.catatan_admin')
+            ->assertJsonMissingPath('data.0.catatan_petugas')
+            ->assertJsonMissingPath('data.0.pesan_pelapor');
 
         Laporan::where('id_laporan', $reportId)->update([
             'status_penanganan' => 'Sedang Diproses',
             'assigned_petugas_id' => $petugas->id,
             'catatan_admin' => 'Petugas sedang menindaklanjuti.',
             'catatan_petugas' => 'Catatan internal Petugas yang rahasia.',
+            'pesan_pelapor' => 'Pesan Pelapor lama yang tidak boleh tampil.',
             'riwayat_status' => json_encode([[
                 'status' => 'Sedang Diproses',
                 'pesan' => 'Pesan historis yang tidak menjadi sumber notifikasi.',
@@ -137,13 +175,16 @@ class MobileApiTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.pesan', 'Petugas sedang meninjau laporan Anda.')
-            ->assertJsonMissingPath('data.0.catatan_admin');
+            ->assertJsonMissingPath('data.0.catatan_admin')
+            ->assertJsonMissingPath('data.0.catatan_petugas')
+            ->assertJsonMissingPath('data.0.pesan_pelapor');
         $notificationResponse->assertDontSee('Petugas sedang menindaklanjuti.');
         $reportList = $this->withToken($token)->getJson('/api/riwayat')
             ->assertOk()
             ->assertJsonMissingPath('data.0.assigned_petugas_id')
             ->assertJsonMissingPath('data.0.catatan_petugas')
             ->assertJsonMissingPath('data.0.catatan_admin')
+            ->assertJsonMissingPath('data.0.pesan_pelapor')
             ->assertJsonPath('data.0.riwayat_status.0.status', 'Sedang Diproses')
             ->assertJsonPath(
                 'data.0.riwayat_status.0.pesan',
@@ -159,6 +200,7 @@ class MobileApiTest extends TestCase
             ->assertJsonMissingPath('data.assigned_petugas_id')
             ->assertJsonMissingPath('data.catatan_petugas')
             ->assertJsonMissingPath('data.catatan_admin')
+            ->assertJsonMissingPath('data.pesan_pelapor')
             ->assertJsonMissingPath('data.riwayat_status.0.catatan_internal')
             ->assertJsonMissingPath('data.riwayat_status.0.assigned_petugas_id');
         $latestReport->assertDontSee('Catatan internal Petugas yang rahasia.');
@@ -427,6 +469,7 @@ class MobileApiTest extends TestCase
             'no_hp' => '08'.random_int(100000000, 999999999),
             'role' => 'pengguna',
             'password' => Hash::make('password123'),
+            'email_verified_at' => now(),
         ]);
     }
 }

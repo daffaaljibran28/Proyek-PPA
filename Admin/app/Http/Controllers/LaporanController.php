@@ -380,7 +380,6 @@ class LaporanController extends Controller
             ->route('laporan.show', $id)
             ->with('success', 'Petugas berhasil ditetapkan tanpa mengubah status atau riwayat laporan.');
     }
-
     private function ensureActiveAssignmentPeriod(
         int $laporanId,
         int $petugasId,
@@ -460,5 +459,4 @@ class LaporanController extends Controller
             throw new \RuntimeException('Notifikasi penugasan Petugas tidak tersimpan.');
         }
     }
-
 }

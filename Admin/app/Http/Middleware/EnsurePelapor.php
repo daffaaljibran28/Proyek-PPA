@@ -27,6 +27,16 @@ class EnsurePelapor
                 ->withErrors(['email' => 'Akun Anda telah dinonaktifkan. Hubungi administrator.']);
         }
 
+        if ($request->user()->email_verified_at === null) {
+            $email = $request->user()->email;
+            auth()->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('pelapor.email-verification', ['email' => $email])
+                ->with('status', 'Verifikasi email Anda terlebih dahulu untuk melanjutkan.');
+        }
+
         return $next($request);
     }
 }

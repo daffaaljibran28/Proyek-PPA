@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Mail;
+use App\Mail\VerificationOtpMail;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -19,6 +21,7 @@ class PelaporAuthTest extends TestCase
 
     public function test_pelapor_can_register_into_the_existing_user_table(): void
     {
+        Mail::fake();
         $response = $this->post('/pelapor/register', [
             'name' => 'Rani Pelapor',
             'nik' => '3201010101010001',
@@ -30,11 +33,25 @@ class PelaporAuthTest extends TestCase
             'password_confirmation' => 'Password123!',
         ]);
 
-        $response->assertRedirect('/pelapor/login')->assertSessionHas('success');
+        $response->assertRedirect(route('pelapor.email-verification', ['email' => 'rani@example.com']))
+            ->assertSessionHas('status');
         $this->assertDatabaseHas('user', [
             'email' => 'rani@example.com',
             'role' => 'pengguna',
+            'email_verified_at' => null,
         ]);
+        Mail::assertSent(VerificationOtpMail::class);
+        $this->assertDatabaseHas('email_verification_otps', ['email' => 'rani@example.com']);
+    }
+
+    public function test_email_verification_page_renders_the_simple_web_form(): void
+    {
+        $this->get(route('pelapor.email-verification', ['email' => 'rani@example.com']))
+            ->assertOk()
+            ->assertSee('Masukkan kode OTP')
+            ->assertSee('Kode verifikasi')
+            ->assertSee('Kirim ulang kode OTP')
+            ->assertSee('autocomplete="one-time-code"', false);
     }
 
     public function test_registration_rejects_names_with_numbers_or_symbols(): void
@@ -70,6 +87,39 @@ class PelaporAuthTest extends TestCase
 
         $response->assertRedirect()->assertSessionHasErrors('email');
         $this->assertGuest();
+    }
+
+    public function test_unverified_pelapor_is_redirected_to_otp_before_login_or_portal_access(): void
+    {
+        Mail::fake();
+        $user = $this->createPelapor('pending@example.com', false);
+
+        $this->post('/pelapor/login', [
+            'email' => $user->email,
+            'password' => 'Password123!',
+        ])->assertRedirect(route('pelapor.email-verification', ['email' => $user->email]));
+        $this->assertGuest();
+        $this->assertDatabaseHas('email_verification_otps', ['email' => $user->email]);
+
+        $this->actingAs($user)->get('/pelapor/home')
+            ->assertRedirect(route('pelapor.email-verification', ['email' => $user->email]));
+        $this->assertGuest();
+
+        $this->post(route('pelapor.email-verification.resend'), ['email' => $user->email])
+            ->assertRedirect(route('pelapor.email-verification', ['email' => $user->email]));
+        Mail::assertSent(VerificationOtpMail::class);
+        $otp = Mail::sent(VerificationOtpMail::class)->last()->otp;
+
+        $this->post(route('pelapor.email-verification.verify'), [
+            'email' => $user->email,
+            'otp' => $otp,
+        ])->assertRedirect(route('pelapor.login'));
+
+        $this->assertNotNull($user->fresh()->email_verified_at);
+        $this->post('/pelapor/login', [
+            'email' => $user->email,
+            'password' => 'Password123!',
+        ])->assertRedirect(route('pelapor.home'));
     }
 
     public function test_admin_session_cannot_access_the_pelapor_portal(): void
@@ -375,7 +425,7 @@ class PelaporAuthTest extends TestCase
         $this->assertDatabaseHas('laporan', ['id_laporan' => $laporan->id_laporan]);
     }
 
-    public function test_admin_can_update_processing_status_without_exposing_internal_notes(): void
+    public function test_admin_can_update_processing_status_without_mutating_legacy_notes(): void
     {
         $admin = User::create([
             'name' => 'Admin SAPA',
@@ -397,12 +447,12 @@ class PelaporAuthTest extends TestCase
             'nama_pelapor' => $user->name,
             'kategori' => 'Kekerasan terhadap Anak',
             'status_penanganan' => 'Menunggu Verifikasi',
+            'catatan_admin' => 'Catatan internal rahasia',
         ]);
 
         $this->actingAs($admin)->put('/laporan/' . $laporan->id_laporan . '/status', [
             'status_penanganan' => 'Sedang Diproses',
             'assigned_petugas_id' => $petugas->id,
-            'catatan_admin' => 'Catatan internal rahasia',
         ])->assertRedirect('/laporan');
 
         $this->assertDatabaseHas('laporan', [
@@ -492,12 +542,10 @@ class PelaporAuthTest extends TestCase
             ->assertSee('Laporan sudah selesai');
         $this->actingAs($admin)->put('/laporan/' . $completed->id_laporan . '/status', [
             'status_penanganan' => 'Ditolak',
-            'catatan_admin' => 'Percobaan perubahan setelah selesai',
         ])->assertSessionHas('error');
         $this->assertDatabaseHas('laporan', [
             'id_laporan' => $completed->id_laporan,
             'status_penanganan' => 'Selesai',
-            'catatan_admin' => null,
         ]);
 
         $active = Laporan::create([
@@ -518,7 +566,6 @@ class PelaporAuthTest extends TestCase
         $this->assertDatabaseHas('laporan', [
             'id_laporan' => $completed->id_laporan,
             'status_penanganan' => 'Selesai',
-            'catatan_admin' => null,
         ]);
         $this->assertDatabaseHas('laporan', [
             'id_laporan' => $active->id_laporan,
@@ -705,13 +752,14 @@ class PelaporAuthTest extends TestCase
             ->assertSee('value="1995-05-12"', false);
     }
 
-    private function createPelapor(string $email = 'pelapor@example.com'): User
+    private function createPelapor(string $email = 'pelapor@example.com', bool $verified = true): User
     {
         return User::create([
             'name' => 'Rani Pelapor',
             'email' => $email,
             'password' => Hash::make('Password123!'),
             'role' => 'pengguna',
+            'email_verified_at' => $verified ? now() : null,
         ]);
     }
 

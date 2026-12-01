@@ -7,6 +7,8 @@ import '../widgets/navbar.dart';
 import '../theme.dart';
 import '../forgot_password/forgot_password_screen.dart';
 import '../forgot_password/forgot_password_service.dart';
+import '../email_verification/email_verification_screen.dart';
+import '../email_verification/email_verification_service.dart';
 
 class Login extends StatefulWidget {
   final VoidCallback? onLoginSuccess;
@@ -102,6 +104,27 @@ class _LoginState extends State<Login> {
         });
       } else {
         if (!mounted) return;
+        if (data is Map && data['code'] == 'EMAIL_NOT_VERIFIED') {
+          final responseData = data['data'];
+          final unverifiedEmail = responseData is Map
+              ? responseData['email']?.toString() ?? emailOrHp
+              : emailOrHp;
+          final otpSent =
+              responseData is Map && responseData['otp_sent'] == true;
+          Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => EmailVerificationScreen(
+                email: unverifiedEmail,
+                service: EmailVerificationService(baseUrl: AppTheme.apiUrl),
+                initialMessage: otpSent
+                    ? 'Kode OTP telah dikirim. Periksa inbox atau folder spam email Anda.'
+                    : 'Kode OTP baru saja dikirim. Periksa inbox atau folder spam email Anda.',
+              ),
+            ),
+          );
+          return;
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(data['message'] ?? 'Login gagal!',

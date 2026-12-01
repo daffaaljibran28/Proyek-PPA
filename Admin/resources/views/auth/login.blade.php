@@ -158,13 +158,6 @@
                     @enderror
                 </div>
 
-                <!-- Lupa Password Link (Tengah) -->
-                <div class="pt-1">
-                    <a href="javascript:void(0)" onclick="openHelpModal()" class="text-xs text-gray-500 hover:text-pink-600 transition font-medium">
-                        Lupa Kata Sandi Anda?
-                    </a>
-                </div>
-
                 <!-- Remember Me (Tersembunyi tapi aktif) -->
                 <input type="hidden" name="remember" value="1">
 
@@ -249,31 +242,6 @@
         </div>
     </div>
 
-    <!-- Modal Informasi Lupa Password -->
-    <div id="helpModal" class="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm hidden items-center justify-center p-4">
-        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-pink-100 transform transition-all">
-            <div class="w-12 h-12 bg-pink-100 text-pink-600 rounded-2xl flex items-center justify-center text-xl mb-4">
-                🔒
-            </div>
-            <h3 class="text-base font-bold text-gray-900 mb-1.5">Lupa Kata Sandi?</h3>
-            <p class="text-xs text-gray-500 leading-relaxed mb-5">
-                Demi keamanan data kasus sensitif, perubahan kata sandi admin hanya dapat dilakukan melalui menu <strong class="text-pink-600">Pengaturan Akun</strong> setelah masuk, atau melalui Super Administrator IT SAPA.
-            </p>
-            <div class="space-y-2">
-                <button type="button" 
-                        onclick="fillCredentials('revita@gmail.com', 'admin123'); closeHelpModal();"
-                        class="w-full py-2.5 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-xs font-bold transition cursor-pointer">
-                    Gunakan Akun Default (admin123)
-                </button>
-                <button type="button" 
-                        onclick="closeHelpModal()" 
-                        class="w-full py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer">
-                    Tutup
-                </button>
-            </div>
-        </div>
-    </div>
-
     <!-- Script Interaktif -->
     <script>
         // Toggle Lihat / Sembunyikan Password
@@ -318,19 +286,6 @@
 
         function closeDemoModal() {
             const modal = document.getElementById('demoModal');
-            modal.classList.add('hidden');
-            modal.classList.remove('flex');
-        }
-
-        // Modal Bantuan
-        function openHelpModal() {
-            const modal = document.getElementById('helpModal');
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-        }
-
-        function closeHelpModal() {
-            const modal = document.getElementById('helpModal');
             modal.classList.add('hidden');
             modal.classList.remove('flex');
         }

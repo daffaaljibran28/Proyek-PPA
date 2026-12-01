@@ -65,7 +65,11 @@ class PetugasApiTest extends TestCase
             'password' => 'Password123!',
             'role' => 'petugas',
         ])->assertCreated()
-            ->assertJsonPath('data.role', 'pengguna');
+            ->assertJsonPath('data.email', 'public-registration@example.test');
+        $this->assertDatabaseHas('user', [
+            'email' => 'public-registration@example.test',
+            'email_verified_at' => null,
+        ]);
     }
 
     public function test_active_petugas_can_change_own_password_with_current_password(): void
@@ -433,7 +437,7 @@ class PetugasApiTest extends TestCase
         }
     }
 
-    public function test_petugas_only_sees_assigned_reports_and_internal_notes(): void
+    public function test_petugas_only_sees_assigned_reports_without_legacy_note_fields(): void
     {
         $petugas = $this->createUser('assigned@example.test', 'petugas');
         $otherPetugas = $this->createUser('other-assigned@example.test', 'petugas');
@@ -463,11 +467,13 @@ class PetugasApiTest extends TestCase
         $this->resetAuthGuard();
         $this->withToken($token)->getJson("/api/petugas/laporan/{$assigned->id_laporan}")
             ->assertOk()
-            ->assertJsonPath('data.catatan_admin', 'Catatan internal Admin.')
-            ->assertJsonPath('data.catatan_petugas', 'Catatan internal Petugas.')
+            ->assertJsonMissingPath('data.catatan_admin')
+            ->assertJsonMissingPath('data.catatan_petugas')
             ->assertJsonMissingPath('data.pesan_pelapor')
             ->assertJsonMissingPath('data.id_pengguna')
-            ->assertJsonMissingPath('data.assigned_petugas_id');
+            ->assertJsonMissingPath('data.assigned_petugas_id')
+            ->assertDontSee('Catatan internal Admin.')
+            ->assertDontSee('Catatan internal Petugas.');
 
         $this->resetAuthGuard();
         $this->withToken($token)->getJson("/api/petugas/laporan/{$otherReport->id_laporan}")
@@ -533,7 +539,7 @@ class PetugasApiTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_petugas_appends_internal_notes_and_records_status_history_without_internal_notes(): void
+    public function test_petugas_status_updates_ignore_legacy_note_fields_and_keep_them_private(): void
     {
         $petugas = $this->createUser('notes-petugas@example.test', 'petugas');
         $pelapor = $this->createUser('notes-pelapor@example.test');
@@ -544,6 +550,7 @@ class PetugasApiTest extends TestCase
             'status_penanganan' => 'Sedang Diproses',
             'catatan_admin' => 'Catatan Admin tetap internal.',
             'catatan_petugas' => 'Catatan lama yang harus tetap ada.',
+            'pesan_pelapor' => 'Pesan Pelapor lama.',
             'riwayat_status' => [[
                 'status' => 'Sedang Diproses',
                 'pesan' => null,
@@ -556,24 +563,26 @@ class PetugasApiTest extends TestCase
         $this->resetAuthGuard();
         $this->withToken($token)->patchJson("/api/petugas/laporan/{$report->id_laporan}/penanganan", [
             'status_penanganan' => 'Diproses',
-            'catatan_petugas' => 'Catatan lanjutan internal.',
+            'catatan_admin' => 'Catatan Admin palsu dari Petugas.',
+            'catatan_petugas' => 'Catatan Petugas yang tidak boleh disimpan.',
+            'pesan_pelapor' => 'Pesan Pelapor yang tidak boleh disimpan.',
             'assigned_petugas_id' => $attacker->id,
             'id_pengguna' => $attacker->id,
-            'catatan_admin' => 'Catatan Admin palsu dari Petugas.',
             'nomor_laporan' => 'NOMOR-MANIPULASI',
         ])->assertOk()
             ->assertJsonPath('data.status_penanganan', 'Diproses')
-            ->assertJsonPath('data.catatan_admin', 'Catatan Admin tetap internal.')
+            ->assertJsonMissingPath('data.catatan_admin')
+            ->assertJsonMissingPath('data.catatan_petugas')
             ->assertJsonMissingPath('data.pesan_pelapor')
             ->assertJsonPath('data.riwayat_status.1.pesan', null)
             ->assertJsonMissingPath('data.assigned_petugas_id');
 
         $report->refresh();
-        $this->assertStringContainsString('Catatan lama yang harus tetap ada.', $report->catatan_petugas);
-        $this->assertStringContainsString('Catatan lanjutan internal.', $report->catatan_petugas);
+        $this->assertSame('Catatan lama yang harus tetap ada.', $report->catatan_petugas);
         $this->assertSame($petugas->id, $report->assigned_petugas_id);
         $this->assertSame($pelapor->id, $report->id_pengguna);
         $this->assertSame('Catatan Admin tetap internal.', $report->catatan_admin);
+        $this->assertSame('Pesan Pelapor lama.', $report->pesan_pelapor);
         $this->assertNotSame('NOMOR-MANIPULASI', $report->nomor_laporan);
         $this->assertSame('Diproses', $report->riwayat_status[1]['status']);
         $this->assertNull($report->riwayat_status[1]['pesan']);
@@ -598,10 +607,11 @@ class PetugasApiTest extends TestCase
             ->assertJsonPath('data.0.riwayat_status.1.pesan', null)
             ->assertJsonMissingPath('data.0.catatan_petugas')
             ->assertJsonMissingPath('data.0.catatan_admin')
+            ->assertJsonMissingPath('data.0.pesan_pelapor')
             ->assertJsonMissingPath('data.0.assigned_petugas_id')
             ->assertJsonMissingPath('data.0.riwayat_status.0.catatan_internal');
         $response->assertDontSee('Catatan lama yang harus tetap ada.');
-        $response->assertDontSee('Catatan lanjutan internal.');
+        $response->assertDontSee('Catatan Petugas yang tidak boleh disimpan.');
     }
 
     public function test_petugas_can_complete_an_assigned_report_but_cannot_skip_status_steps(): void
@@ -619,7 +629,6 @@ class PetugasApiTest extends TestCase
         $processing = $this->createReport($petugas, ['status_penanganan' => 'Diproses']);
         $otherReport = $this->createReport($otherPetugas, [
             'status_penanganan' => 'Sedang Diproses',
-            'catatan_petugas' => 'Catatan Petugas lain.',
         ]);
 
         $this->resetAuthGuard();
@@ -646,14 +655,14 @@ class PetugasApiTest extends TestCase
             ->assertJsonPath('data.status_penanganan', 'Selesai');
 
         $this->resetAuthGuard();
-        $this->withToken($token)->patchJson("/api/petugas/laporan/{$processing->id_laporan}/penanganan", [
-            'catatan_petugas' => 'Tidak boleh menambah catatan setelah selesai.',
-        ])->assertUnprocessable();
+        $this->withToken($token)->patchJson(
+            "/api/petugas/laporan/{$processing->id_laporan}/penanganan",
+            []
+        )->assertUnprocessable();
 
         $this->resetAuthGuard();
         $this->withToken($token)->patchJson("/api/petugas/laporan/{$otherReport->id_laporan}/penanganan", [
             'status_penanganan' => 'Diproses',
-            'catatan_petugas' => 'Pengambilalihan tidak diizinkan.',
             'assigned_petugas_id' => $petugas->id,
         ])->assertNotFound();
 
@@ -661,43 +670,7 @@ class PetugasApiTest extends TestCase
             'id_laporan' => $otherReport->id_laporan,
             'status_penanganan' => 'Sedang Diproses',
             'assigned_petugas_id' => $otherPetugas->id,
-            'catatan_petugas' => 'Catatan Petugas lain.',
         ]);
-    }
-
-    public function test_internal_notes_update_activity_without_status_change(): void
-    {
-        $petugas = $this->createUser('handling-notes-petugas@example.test', 'petugas');
-        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
-        $noteReport = $this->createReport($petugas, ['status_penanganan' => 'Diproses']);
-        $secondNoteReport = $this->createReport($petugas);
-        $this->createAssignmentPeriod($noteReport, $petugas);
-        $this->createAssignmentPeriod($secondNoteReport, $petugas);
-
-        $this->withToken($token)->patchJson(
-            "/api/petugas/laporan/{$noteReport->id_laporan}/penanganan",
-            ['catatan_petugas' => 'Catatan awal Petugas.']
-        )->assertOk()
-            ->assertJsonPath('data.status_penanganan', 'Diproses');
-
-        $this->resetAuthGuard();
-        $this->withToken($token)->patchJson(
-            "/api/petugas/laporan/{$secondNoteReport->id_laporan}/penanganan",
-            ['catatan_petugas' => 'Catatan kedua Petugas.']
-        )->assertOk()
-            ->assertJsonPath('data.status_penanganan', 'Sedang Diproses');
-
-        $this->assertNotNull(DB::table('masa_penugasan_petugas')
-            ->where('laporan_id', $noteReport->id_laporan)
-            ->value('waktu_aktivitas_terakhir'));
-        $this->assertNotNull(DB::table('masa_penugasan_petugas')
-            ->where('laporan_id', $secondNoteReport->id_laporan)
-            ->value('waktu_aktivitas_terakhir'));
-        $this->assertSame('Diproses', $noteReport->fresh()->status_penanganan);
-        $this->assertSame(
-            'Sedang Diproses',
-            $secondNoteReport->fresh()->status_penanganan
-        );
     }
 
     public function test_completion_transition_updates_latest_activity_time(): void
@@ -756,45 +729,6 @@ class PetugasApiTest extends TestCase
         );
     }
 
-    public function test_new_internal_note_with_repeated_text_updates_latest_activity_time(): void
-    {
-        $petugas = $this->createUser('handling-repeated-note-petugas@example.test', 'petugas');
-        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
-        $report = $this->createReport($petugas, ['status_penanganan' => 'Diproses']);
-        $previousActivity = now()->subMinutes(10);
-        $this->createAssignmentPeriod($report, $petugas, $previousActivity);
-        $firstNoteAt = $previousActivity->copy()->addMinute();
-        $secondNoteAt = $previousActivity->copy()->addMinutes(2);
-
-        Carbon::setTestNow($firstNoteAt);
-        try {
-            $this->withToken($token)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Teks catatan yang sama.']
-            )->assertOk();
-
-            $this->resetAuthGuard();
-            Carbon::setTestNow($secondNoteAt);
-            $this->withToken($token)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Teks catatan yang sama.']
-            )->assertOk();
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        $this->assertSame(
-            $secondNoteAt->toDateTimeString(),
-            DB::table('masa_penugasan_petugas')
-                ->where('laporan_id', $report->id_laporan)
-                ->value('waktu_aktivitas_terakhir')
-        );
-        $this->assertSame(
-            2,
-            substr_count((string) $report->fresh()->catatan_petugas, 'Teks catatan yang sama.')
-        );
-    }
-
     public function test_legacy_reporter_message_payload_is_rejected_without_updating_activity_or_history(): void
     {
         $petugas = $this->createUser('handling-message-change-petugas@example.test', 'petugas');
@@ -822,39 +756,6 @@ class PetugasApiTest extends TestCase
         );
     }
 
-    public function test_later_handling_actions_update_the_latest_activity_time(): void
-    {
-        $petugas = $this->createUser('handling-first-time-petugas@example.test', 'petugas');
-        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
-        $report = $this->createReport($petugas, ['status_penanganan' => 'Diproses']);
-        $firstStart = now()->subMinutes(5);
-        $this->createAssignmentPeriod($report, $petugas, $firstStart);
-
-        Carbon::setTestNow($firstStart->copy()->addMinute());
-        try {
-            $this->withToken($token)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Catatan pertama.']
-            )->assertOk();
-
-            $this->resetAuthGuard();
-            Carbon::setTestNow($firstStart->copy()->addMinutes(2));
-            $this->withToken($token)->patchJson(
-                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Catatan lanjutan.']
-            )->assertOk();
-        } finally {
-            Carbon::setTestNow();
-        }
-
-        $this->assertSame(
-            $firstStart->copy()->addMinutes(2)->toDateTimeString(),
-            DB::table('masa_penugasan_petugas')
-                ->where('laporan_id', $report->id_laporan)
-                ->value('waktu_aktivitas_terakhir')
-        );
-    }
-
     public function test_failed_or_empty_handling_requests_do_not_create_periods(): void
     {
         $petugas = $this->createUser('handling-invalid-petugas@example.test', 'petugas');
@@ -865,7 +766,7 @@ class PetugasApiTest extends TestCase
 
         $this->withToken($token)->patchJson(
             "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-            ['catatan_petugas' => '   ']
+            []
         )->assertUnprocessable();
 
         $this->resetAuthGuard();
@@ -877,7 +778,7 @@ class PetugasApiTest extends TestCase
         $this->resetAuthGuard();
         $this->withToken($token)->patchJson(
             "/api/petugas/laporan/{$otherReport->id_laporan}/penanganan",
-            ['catatan_petugas' => 'Tidak berwenang.']
+            ['status_penanganan' => 'Diproses']
         )->assertNotFound();
 
         $this->assertSame(0, DB::table('masa_penugasan_petugas')->count());
@@ -901,14 +802,14 @@ class PetugasApiTest extends TestCase
         try {
             $this->withToken($token)->patchJson(
                 "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Tidak boleh tersimpan.']
+                ['status_penanganan' => 'Diproses']
             );
             $this->fail('A cancelled report save must abort handling and period recording.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Gagal menyimpan perubahan penanganan laporan.', $exception->getMessage());
         }
 
-        $this->assertNull($report->fresh()->catatan_petugas);
+        $this->assertSame('Sedang Diproses', $report->fresh()->status_penanganan);
         $this->assertSame(0, DB::table('masa_penugasan_petugas')->count());
     }
 
@@ -929,14 +830,14 @@ class PetugasApiTest extends TestCase
         try {
             $this->withToken($token)->patchJson(
                 "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Harus rollback.']
+                ['status_penanganan' => 'Diproses']
             );
             $this->fail('A failed period insert must abort the handling transaction.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('Simulated assignment period insert failure.', $exception->getMessage());
         }
 
-        $this->assertNull($report->fresh()->catatan_petugas);
+        $this->assertSame('Sedang Diproses', $report->fresh()->status_penanganan);
         $this->assertSame(0, DB::table('masa_penugasan_petugas')->count());
     }
 
@@ -960,7 +861,7 @@ class PetugasApiTest extends TestCase
         try {
             $this->withToken($token)->patchJson(
                 "/api/petugas/laporan/{$report->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Perubahan harus rollback.']
+                ['status_penanganan' => 'Selesai']
             );
             $this->fail('A failed activity timestamp update must abort the handling transaction.');
         } catch (\RuntimeException $exception) {
@@ -970,7 +871,7 @@ class PetugasApiTest extends TestCase
             );
         }
 
-        $this->assertNull($report->fresh()->catatan_petugas);
+        $this->assertSame('Diproses', $report->fresh()->status_penanganan);
         $this->assertSame(
             $previousActivity->toDateTimeString(),
             DB::table('masa_penugasan_petugas')
@@ -1037,7 +938,7 @@ class PetugasApiTest extends TestCase
             $this->resetAuthGuard();
             $this->withToken($token)->patchJson(
                 "/api/petugas/laporan/{$olderReport->id_laporan}/penanganan",
-                ['catatan_petugas' => 'Aktivitas yang paling baru.']
+                ['status_penanganan' => 'Selesai']
             )->assertOk();
         } finally {
             Carbon::setTestNow();
@@ -1096,6 +997,7 @@ class PetugasApiTest extends TestCase
             'role' => $role,
             'is_active' => $active,
             'password' => Hash::make('Password123!'),
+            'email_verified_at' => $role === 'pengguna' ? now() : null,
         ]);
     }
 

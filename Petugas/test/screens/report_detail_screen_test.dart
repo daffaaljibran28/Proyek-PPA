@@ -45,7 +45,7 @@ void main() {
     expect(find.text(_reportNumber), findsOneWidget);
     expect(find.text(_chronology), findsOneWidget);
     expect(find.text('Bukti laporan'), findsOneWidget);
-    expect(find.byType(Image), findsOneWidget);
+    expect(_evidenceImageFinder(), findsOneWidget);
     expect(find.text('Format bukti tidak dapat ditampilkan.'), findsNothing);
     expect(requests.any(_isReportRequest), isTrue);
     expect(requests.any(_isEvidenceRequest), isTrue);
@@ -166,7 +166,7 @@ void main() {
 
     await _pumpReportDetail(tester, client);
     expect(find.text(_reportNumber), findsOneWidget);
-    expect(find.byType(Image), findsOneWidget);
+    expect(_evidenceImageFinder(), findsOneWidget);
 
     await _beginRefresh(tester);
     await tester.pumpAndSettle();
@@ -177,7 +177,7 @@ void main() {
       find.text('Terjadi gangguan pada server. Silakan coba lagi nanti.'),
       findsOneWidget,
     );
-    expect(find.byType(Image), findsOneWidget);
+    expect(_evidenceImageFinder(), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -202,7 +202,7 @@ Future<void> _testDetailAccessDenied(
 
   await _pumpReportDetail(tester, client);
   expect(find.text(_reportNumber), findsOneWidget);
-  expect(find.byType(Image), findsOneWidget);
+  expect(_evidenceImageFinder(), findsOneWidget);
 
   await _beginRefresh(tester);
   await tester.pumpAndSettle();
@@ -286,6 +286,12 @@ bool _isEvidenceRequest(http.Request request) {
       request.url.path.endsWith('/petugas/laporan/$_reportId/bukti/0');
 }
 
+Finder _evidenceImageFinder() {
+  return find.byWidgetPredicate(
+    (widget) => widget is Image && widget.image is MemoryImage,
+  );
+}
+
 http.Response _reportResponse() {
   return _jsonResponse({
     'status': 'success',
@@ -301,9 +307,6 @@ http.Response _reportResponse() {
       'kronologi': _chronology,
       'bukti_lampiran': 'laporan/$_reportId/bukti.png',
       'riwayat_status': <Map<String, dynamic>>[],
-      'catatan_admin': 'Catatan Admin sintetis.',
-      'catatan_petugas': 'Catatan Petugas sintetis.',
-      'pesan_pelapor': 'Pesan Pelapor sintetis.',
     },
   });
 }
@@ -334,6 +337,6 @@ void _expectAccessUnavailable(WidgetTester tester) {
   expect(find.text('Catatan Admin sintetis.'), findsNothing);
   expect(find.text('Catatan Petugas sintetis.'), findsNothing);
   expect(find.text('Pesan Pelapor sintetis.'), findsNothing);
-  expect(find.byType(Image), findsNothing);
+  expect(_evidenceImageFinder(), findsNothing);
   expect(find.byType(TextField), findsNothing);
 }

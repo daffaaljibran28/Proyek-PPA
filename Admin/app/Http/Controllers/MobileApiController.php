@@ -283,6 +283,7 @@ class MobileApiController extends Controller
         return $report->makeHidden([
             'catatan_admin',
             'catatan_petugas',
+            'pesan_pelapor',
             'assigned_petugas_id',
             'notification_read_events',
         ]);

@@ -48,7 +48,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   String _pesanNotifikasi(Map<String, dynamic> item) {
-    for (final key in ['pesan_pelapor', 'pesan', 'deskripsi']) {
+    for (final key in ['pesan', 'deskripsi']) {
       final value = item[key];
       if (value is String &&
           value.trim().isNotEmpty &&
