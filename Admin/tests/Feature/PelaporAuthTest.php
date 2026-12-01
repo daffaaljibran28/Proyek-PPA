@@ -348,6 +348,31 @@ class PelaporAuthTest extends TestCase
         $this->assertDatabaseCount('laporan', 0);
     }
 
+    public function test_report_rejects_photos_over_three_megabytes(): void
+    {
+        $this->useTemporaryPublicStorage();
+        $user = $this->createPelapor();
+        $png = base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII='
+        );
+        $oversizedPhoto = UploadedFile::fake()->createWithContent(
+            'bukti.png',
+            $png.str_repeat("\0", 3 * 1024 * 1024 + 1 - strlen($png))
+        );
+
+        $response = $this->actingAs($user)->post('/pelapor/pengaduan', [
+            'kategori' => 'Kekerasan terhadap Anak',
+            'sebagai' => 'Korban',
+            'lokasi_kejadian' => 'Jalan Melati 10',
+            'tanggal_kejadian' => '2026-09-20',
+            'kronologi' => str_repeat('Kronologi kejadian untuk pengujian laporan. ', 3),
+            'foto' => [$oversizedPhoto],
+        ]);
+
+        $response->assertSessionHasErrors('foto.0');
+        $this->assertDatabaseCount('laporan', 0);
+    }
+
     public function test_report_accepts_three_images_but_rejects_a_fourth(): void
     {
         $this->useTemporaryPublicStorage();

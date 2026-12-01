@@ -64,25 +64,17 @@
         @endif
     </section>
 
-    <section class="mt-8 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
-        <div class="min-w-0 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
-            <h2 class="text-base font-bold text-gray-900">Pembaruan Terbaru</h2>
-            <div class="mt-4 divide-y divide-slate-100">
-                @forelse ($pelaporNotifications->take(5) as $pembaruan)
-                    <a href="{{ route('pelapor.laporan.show', $pembaruan['id_laporan']) }}" class="block min-w-0 py-3 first:pt-0">
-                        <span class="block break-words text-xs font-semibold text-slate-800 [overflow-wrap:anywhere]">{{ $pembaruan['status'] ?? 'Pembaruan Pengaduan' }} · {{ $pembaruan['nomor_laporan'] }}</span>
-                        <span class="mt-1 block break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">{{ $pembaruan['pesan'] ?? $pembaruan['kategori'] }}</span>
-                        @if (!empty($pembaruan['pada']))<time class="mt-1 block text-xs text-slate-500">{{ \Illuminate\Support\Carbon::parse($pembaruan['pada'])->format('d M Y, H:i') }}</time>@endif
-                    </a>
-                @empty
-                    <p class="py-3 text-xs text-slate-500">Belum ada pembaruan status atau pesan.</p>
-                @endforelse
+    <section class="mt-6">
+        <div class="flex items-start gap-4 rounded-2xl border border-rose-100 bg-gradient-to-r from-rose-50 to-white p-5 shadow-sm sm:p-6">
+            <div class="flex items-start gap-4">
+                <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-rose-600 shadow-sm ring-1 ring-rose-100">
+                    <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3m0 4h.01M10.3 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.7 3.86a2 2 0 0 0-3.4 0Z"/></svg>
+                </span>
+                <div>
+                    <p class="text-sm font-bold text-gray-900">Butuh bantuan segera?</p>
+                    <p class="mt-1 text-xs leading-5 text-slate-600">Untuk bantuan darurat, hubungi UPTD PPA melalui WhatsApp di 0811-3880-8800.</p>
+                </div>
             </div>
-        </div>
-        <div class="min-w-0 rounded-2xl border border-rose-100 bg-rose-50 p-5 shadow-sm sm:p-6">
-            <p class="text-xs font-semibold text-rose-700">Butuh bantuan segera?</p>
-            <p class="mt-2 text-xs leading-6 text-slate-700">Hubungi layanan darurat yang tersedia kapan pun diperlukan.</p>
-            <a href="{{ route('pelapor.information') }}" class="mt-4 inline-flex text-xs font-semibold text-rose-700 hover:underline">Lihat informasi layanan dan kontak</a>
         </div>
     </section>
 @endsection

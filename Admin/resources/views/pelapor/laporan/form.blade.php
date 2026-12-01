@@ -125,9 +125,9 @@
             <div>
                 <label for="foto" class="block text-sm font-semibold">Bukti Foto <span class="text-rose-700">*</span></label>
                 @if (count($fotoTersimpan) > 0)
-                    <p class="mt-1 text-xs text-slate-500">{{ count($fotoTersimpan) }} foto sudah tersimpan. Jika Anda memilih foto baru di bawah ini, foto baru akan digunakan (maksimal 3 foto).</p>
+                    <p class="mt-1 text-xs text-slate-500">{{ count($fotoTersimpan) }} foto sudah tersimpan. Jika Anda memilih foto baru di bawah ini, foto baru akan digunakan (maksimal 3 foto, 3 MB per foto).</p>
                 @else
-                    <p class="mt-1 text-xs text-slate-500">Wajib 1–3 foto. Format JPG, JPEG, PNG; maksimal 5 MB per foto.</p>
+                    <p class="mt-1 text-xs text-slate-500">Wajib 1–3 foto. Format JPG, JPEG, PNG; maksimal 3 MB per foto.</p>
                 @endif
                 <input id="foto" name="foto[]" type="file" form="reportForm" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple class="mt-3 block w-full rounded-lg border border-slate-300 p-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-rose-50 file:px-3 file:py-2 file:font-semibold file:text-rose-700">
                 <p id="photoClientError" role="alert" class="mt-2 hidden text-sm text-rose-700"></p>
@@ -385,8 +385,34 @@
 
         const confirmationDialog = document.getElementById('confirmationDialog');
         const photoInput = document.getElementById('foto');
+        const photoPreview = document.getElementById('photoPreview');
+        const photoClientError = document.getElementById('photoClientError');
         const existingPhotoCount = Number(reportForm.dataset.existingPhotos);
         const allowedPhotoExtensions = ['jpg', 'jpeg', 'png'];
+        let acceptedPhotoFiles = [];
+        let photoPreviewUrls = [];
+        let photoSizeWarningTimeout;
+
+        const restoreAcceptedPhotoFiles = () => {
+            const transfer = new DataTransfer();
+            acceptedPhotoFiles.forEach(file => transfer.items.add(file));
+            photoInput.files = transfer.files;
+        };
+
+        const renderPhotoPreview = () => {
+            photoPreviewUrls.forEach(url => URL.revokeObjectURL(url));
+            photoPreviewUrls = [];
+            photoPreview.replaceChildren();
+            acceptedPhotoFiles.forEach(file => {
+                const image = document.createElement('img');
+                const url = URL.createObjectURL(file);
+                photoPreviewUrls.push(url);
+                image.src = url;
+                image.alt = 'Pratinjau ' + file.name;
+                image.className = 'aspect-square w-full rounded-lg border border-slate-200 object-cover';
+                photoPreview.append(image);
+            });
+        };
 
         document.getElementById('openConfirmation').addEventListener('click', () => {
             const error = document.getElementById('formClientError');
@@ -411,42 +437,61 @@
         document.getElementById('backToEdit').addEventListener('click', () => confirmationDialog.close());
 
         photoInput.addEventListener('change', () => {
-            const error = document.getElementById('photoClientError');
-            const preview = document.getElementById('photoPreview');
-            preview.replaceChildren();
-            error.classList.add('hidden');
-            error.textContent = '';
-            photoInput.setCustomValidity('');
             const files = Array.from(photoInput.files || []);
-            
+            clearTimeout(photoSizeWarningTimeout);
+            photoSizeWarningTimeout = null;
+            photoInput.setCustomValidity('');
+            photoClientError.classList.add('hidden');
+            photoClientError.textContent = '';
+
+            if (files.length === 0) {
+                acceptedPhotoFiles = [];
+                renderPhotoPreview();
+                return;
+            }
+
             const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/jpg', 'image/pjpeg'];
-            
+
             const invalid = files.find(file => {
                 const extension = file.name.split('.').pop().toLowerCase();
                 const isValidExt = allowedPhotoExtensions.includes(extension);
                 const isValidMime = !file.type || allowedMimeTypes.includes(file.type);
-                return !isValidExt || !isValidMime || file.size > 5 * 1024 * 1024;
+                return !isValidExt || !isValidMime || file.size > 3 * 1024 * 1024;
             });
 
-            // Jika mengunggah foto baru, batasi maksimal 3 foto baru yang dipilih
-            if (files.length > 3) {
-                error.textContent = 'Maksimal 3 foto bukti baru yang dapat diunggah.';
-            } else if (invalid) {
-                error.textContent = invalid.size > 5 * 1024 * 1024 ? 'Ukuran setiap foto maksimal 5 MB.' : 'Format foto yang diperbolehkan hanya JPG, JPEG, dan PNG.';
+            const uniqueFiles = files.filter(file => !acceptedPhotoFiles.some(
+                accepted => accepted.name === file.name
+                    && accepted.size === file.size
+                    && accepted.lastModified === file.lastModified
+            ));
+
+            if (invalid) {
+                photoClientError.textContent = invalid.size > 3 * 1024 * 1024
+                    ? 'Ukuran setiap foto maksimal 3 MB.'
+                    : 'Format foto yang diperbolehkan hanya JPG, JPEG, dan PNG.';
+            } else if (acceptedPhotoFiles.length + uniqueFiles.length > 3) {
+                photoClientError.textContent = 'Maksimal 3 foto bukti baru yang dapat diunggah.';
             }
 
-            if (error.textContent) {
-                error.classList.remove('hidden');
-                photoInput.setCustomValidity(error.textContent);
-            } else {
-                photoInput.setCustomValidity('');
-                files.forEach(file => {
-                    const image = document.createElement('img');
-                    image.src = URL.createObjectURL(file);
-                    image.alt = 'Pratinjau ' + file.name;
-                    image.className = 'aspect-square w-full rounded-lg border border-slate-200 object-cover';
-                    preview.append(image);
-                });
+            if (photoClientError.textContent) {
+                photoClientError.classList.remove('hidden');
+                if (invalid && invalid.size > 3 * 1024 * 1024) {
+                    photoSizeWarningTimeout = setTimeout(() => {
+                        if (photoClientError.textContent === 'Ukuran setiap foto maksimal 3 MB.') {
+                            photoClientError.classList.add('hidden');
+                            photoClientError.textContent = '';
+                        }
+                        photoSizeWarningTimeout = null;
+                    }, 5000);
+                }
+                restoreAcceptedPhotoFiles();
+                return;
+            }
+
+            if (uniqueFiles.length > 0) {
+                acceptedPhotoFiles = [...acceptedPhotoFiles, ...uniqueFiles];
+                restoreAcceptedPhotoFiles();
+                renderPhotoPreview();
             }
         });
 

@@ -40,6 +40,8 @@ class AdminInformasiController extends Controller
 
     public function store(Request $request)
     {
+        $this->validateSingleAttachment($request);
+
         $validated = $request->validate([
             'judul' => 'required|string|max:255',
             'konten' => 'required|string',
@@ -53,12 +55,6 @@ class AdminInformasiController extends Controller
             }],
             'video' => 'nullable|file|mimes:mp4,webm|max:51200',
         ]);
-
-        if ($request->hasFile('video') && ! empty($validated['video_url'])) {
-            throw ValidationException::withMessages([
-                'video' => 'Pilih tautan video atau unggah file video, jangan keduanya.',
-            ]);
-        }
 
         if ($request->hasFile('gambar')) {
             $validated['gambar'] = $request->file('gambar')->store('informasi', 'public');
@@ -77,13 +73,15 @@ class AdminInformasiController extends Controller
     public function edit($id)
     {
         $informasi = Informasi::findOrFail($id);
-        
+
         // Mengarah ke resources/views/informasi/edit.blade.php
         return view('informasi.edit', compact('informasi'));
     }
 
     public function update(Request $request, $id)
     {
+        $this->validateSingleAttachment($request);
+
         $validated = $request->validate([
             'judul' => 'required|string|max:255',
             'konten' => 'required|string',
@@ -100,34 +98,32 @@ class AdminInformasiController extends Controller
 
         $informasi = Informasi::findOrFail($id);
 
-        if ($request->hasFile('video') && ! empty($validated['video_url'])) {
-            throw ValidationException::withMessages([
-                'video' => 'Pilih tautan video atau unggah file video, jangan keduanya.',
-            ]);
-        }
+        $hasNewAttachment = $request->hasFile('gambar')
+            || $request->hasFile('video')
+            || ! empty($validated['video_url']);
+        unset($validated['gambar'], $validated['video'], $validated['video_url']);
 
-        if ($request->hasFile('gambar')) {
+        if ($hasNewAttachment) {
+            $gambarPath = $request->hasFile('gambar')
+                ? $request->file('gambar')->store('informasi', 'public')
+                : null;
+            $videoPath = $request->hasFile('video')
+                ? $request->file('video')->store('informasi/videos', 'public')
+                : null;
+
             $this->deleteStoredFile($informasi->gambar);
-            $validated['gambar'] = $request->file('gambar')->store('informasi', 'public');
-        } elseif ($request->boolean('hapus_gambar')) {
+            $this->deleteStoredFile($informasi->video_path);
+            $validated['gambar'] = $gambarPath;
+            $validated['video_path'] = $videoPath;
+            $validated['video_url'] = $request->input('video_url') ?: null;
+        } elseif ($request->boolean('hapus_lampiran')) {
             $this->deleteStoredFile($informasi->gambar);
+            $this->deleteStoredFile($informasi->video_path);
             $validated['gambar'] = null;
-        }
-
-        if ($request->hasFile('video')) {
-            $this->deleteStoredFile($informasi->video_path);
-            $validated['video_path'] = $request->file('video')->store('informasi/videos', 'public');
-            $validated['video_url'] = null;
-        } elseif (! empty($validated['video_url'])) {
-            $this->deleteStoredFile($informasi->video_path);
-            $validated['video_path'] = null;
-        } elseif ($request->boolean('hapus_video')) {
-            $this->deleteStoredFile($informasi->video_path);
             $validated['video_path'] = null;
             $validated['video_url'] = null;
         }
 
-        unset($validated['video']);
         $informasi->update($validated);
 
         return redirect()->route('admin.informasi.index')->with('success', 'Informasi berhasil diperbarui.');
@@ -149,6 +145,19 @@ class AdminInformasiController extends Controller
     {
         if ($path && Storage::disk('public')->exists($path)) {
             Storage::disk('public')->delete($path);
+        }
+    }
+
+    private function validateSingleAttachment(Request $request): void
+    {
+        $attachmentCount = (int) $request->hasFile('gambar')
+            + (int) $request->filled('video_url')
+            + (int) $request->hasFile('video');
+
+        if ($attachmentCount > 1) {
+            throw ValidationException::withMessages([
+                'lampiran' => 'Pilih satu jenis lampiran saja: gambar/foto, tautan YouTube/Vimeo, atau file video.',
+            ]);
         }
     }
 }

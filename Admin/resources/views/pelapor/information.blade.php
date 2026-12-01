@@ -13,7 +13,7 @@
         <!-- Daftar Informasi / Artikel (Card Berita 2 Kolom) -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
             @forelse($informasis as $item)
-            <article class="group flex flex-col overflow-hidden rounded-3xl border border-pink-100/70 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
+            <article data-information-card class="group flex cursor-pointer flex-col overflow-hidden rounded-3xl border border-pink-100/70 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
                 @php($videoEmbedUrl = \App\Support\InformationVideo::embedUrl($item->video_url))
                 <div class="relative w-full overflow-hidden bg-gradient-to-br from-rose-100 to-pink-50 {{ $videoEmbedUrl || $item->video_path ? 'aspect-video' : 'h-44' }}">
                     @if($item->video_path)
@@ -48,24 +48,38 @@
                 <div class="flex flex-1 flex-col gap-2 p-5">
                     <h3 class="text-sm font-bold leading-snug text-gray-900 line-clamp-2">{{ $item->judul }}</h3>
 
-                    <!-- Cuplikan Konten (disembunyikan otomatis saat "Baca Selengkapnya" dibuka) -->
-                    <p class="clamp-preview text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words line-clamp-3">
+                    <p class="text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words line-clamp-3">
                         {{ $item->konten }}
                     </p>
 
-                    <!-- Baca Selengkapnya (buka/tutup isi lengkap) -->
-                    <details class="mt-auto">
-                        <summary class="mt-2 inline-flex cursor-pointer list-none items-center gap-1 text-xs font-bold text-rose-600 hover:text-rose-700">
+                    <div class="mt-auto pt-2">
+                        <button type="button" data-open-information class="inline-flex items-center gap-1 text-xs font-bold text-rose-600 hover:text-rose-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300">
                             Baca Selengkapnya
-                            <svg class="chevron h-3.5 w-3.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/>
+                            <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m9 5 7 7-7 7"/>
                             </svg>
-                        </summary>
-                        <div class="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words">
-                            {{ $item->konten }}
-                        </div>
-                    </details>
+                        </button>
+                    </div>
                 </div>
+
+                <dialog aria-labelledby="information-title-{{ $loop->index }}" class="w-[min(48rem,calc(100%-2rem))] max-h-[90vh] overflow-hidden rounded-2xl border-0 p-0 shadow-2xl backdrop:bg-slate-900/60">
+                    <div class="flex max-h-[90vh] flex-col bg-white">
+                        <div class="sticky top-0 z-10 shrink-0 border-b border-slate-100 bg-white px-4 py-3 sm:px-6">
+                            <button type="button" data-close-information class="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-semibold text-slate-600 transition hover:bg-rose-50 hover:text-rose-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300">
+                                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m7 7-7-7 7-7"/></svg>
+                                Kembali
+                            </button>
+                        </div>
+                        <div class="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-8 sm:py-7">
+                            <p class="text-xs font-semibold text-rose-600">{{ $item->tanggal_publish ? \Carbon\Carbon::parse($item->tanggal_publish)->translatedFormat('d M Y') : '-' }}</p>
+                            <h2 id="information-title-{{ $loop->index }}" class="mt-2 text-xl font-bold leading-snug text-gray-900 sm:text-2xl">{{ $item->judul }}</h2>
+                            @if ($item->gambar)
+                                <img src="{{ asset('storage/' . $item->gambar) }}" alt="{{ $item->judul }}" loading="lazy" class="mt-5 max-h-[55vh] w-full rounded-xl bg-slate-50 object-contain">
+                            @endif
+                            <div class="mt-5 whitespace-pre-line break-words text-sm leading-7 text-slate-600">{{ $item->konten }}</div>
+                        </div>
+                    </div>
+                </dialog>
             </article>
             @empty
             <!-- Kosong -->
@@ -78,10 +92,26 @@
         </div>
     </div>
 
-    <style>
-        /* Ikon panah "Baca Selengkapnya" berputar saat isi artikel dibuka */
-        details[open] > summary .chevron { transform: rotate(180deg); }
-        /* Cuplikan pendek disembunyikan agar tidak dobel dengan isi lengkap */
-        .clamp-preview:has(+ details[open]) { display: none; }
-    </style>
+    <script>
+        document.querySelectorAll('[data-information-card]').forEach((card) => {
+            const dialog = card.querySelector('dialog');
+            const openButton = card.querySelector('[data-open-information]');
+            const closeButton = card.querySelector('[data-close-information]');
+
+            const openDialog = () => {
+                if (!dialog.open) dialog.showModal();
+            };
+
+            card.addEventListener('click', (event) => {
+                if (dialog.open || event.target.closest('button, a, video, iframe, input, summary')) return;
+                openDialog();
+            });
+
+            openButton.addEventListener('click', openDialog);
+            closeButton.addEventListener('click', () => dialog.close());
+            dialog.addEventListener('click', (event) => {
+                if (event.target === dialog) dialog.close();
+            });
+        });
+    </script>
 @endsection

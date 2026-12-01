@@ -250,6 +250,41 @@ class MobileApiTest extends TestCase
             ->assertJsonPath('data.0.pesan', 'Laporan Anda sedang ditindaklanjuti oleh petugas.');
     }
 
+    public function test_mobile_report_evidence_size_limit_is_three_megabytes(): void
+    {
+        Storage::fake('local');
+        $owner = $this->createUser('evidence-size-owner@example.test');
+        $token = $owner->createToken('flutter-app')->plainTextToken;
+        $reportData = [
+            'kategori' => 'Kekerasan',
+            'sebagai' => 'Korban',
+            'lokasi_kejadian' => 'Bandung',
+            'tanggal_kejadian' => '2026-11-01',
+            'kronologi' => 'Laporan untuk pengujian.',
+        ];
+        $png = base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII='
+        );
+        $fileWithSize = static function (string $name, int $size) use ($png): UploadedFile {
+            return UploadedFile::fake()->createWithContent(
+                $name,
+                $png.str_repeat("\0", $size - strlen($png))
+            );
+        };
+
+        $this->withToken($token)->post('/api/lapor', $reportData + [
+            'bukti_lampiran' => [
+                $fileWithSize('bukti.png', 3072 * 1024),
+            ],
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $this->withToken($token)->post('/api/lapor', $reportData + [
+            'bukti_lampiran' => [
+                $fileWithSize('bukti-besar.png', 3072 * 1024 + 1),
+            ],
+        ], ['Accept' => 'application/json'])->assertUnprocessable();
+    }
+
     public function test_mobile_owner_can_load_private_evidence_but_other_users_cannot(): void
     {
         Storage::fake('local');
@@ -445,10 +480,19 @@ class MobileApiTest extends TestCase
 
         $this->withToken($token)->putJson("/api/pengguna/{$owner->id}/profil", [
             'name' => 'Nama Baru',
-            'email' => 'baru@example.test',
+            'email' => 'email-tidak-boleh-diubah@example.test',
             'no_hp' => '081234567891',
+            'alamat' => 'Alamat rumah baru',
         ])->assertOk()
-            ->assertJsonPath('data.name', 'Nama Baru');
+            ->assertJsonPath('data.name', 'Nama Baru')
+            ->assertJsonPath('data.no_hp', '081234567891')
+            ->assertJsonPath('data.alamat', 'Alamat rumah baru')
+            ->assertJsonPath('data.email', 'owner@example.test');
+        $this->assertDatabaseHas('user', [
+            'id' => $owner->id,
+            'email' => 'owner@example.test',
+            'alamat' => 'Alamat rumah baru',
+        ]);
 
         $this->withToken($token)->putJson("/api/pengguna/{$owner->id}/password", [
             'password_lama' => 'password123',

@@ -462,7 +462,7 @@ class PelaporController extends Controller
             ? ['nullable', 'array', 'max:3']
             : ['required', 'array', 'min:1', 'max:3'];
             
-        $rules['foto.*'] = ['required', 'file', 'image', 'mimes:jpg,jpeg,png', 'max:5120'];
+        $rules['foto.*'] = ['required', 'file', 'image', 'mimes:jpg,jpeg,png', 'max:3072'];
         
         $validated = $request->validate($rules, [
             'lokasi_kejadian.min' => 'Lokasi kejadian minimal 4 karakter.',
@@ -475,7 +475,7 @@ class PelaporController extends Controller
             'foto.max' => 'Maksimal 3 foto bukti.',
             'foto.*.image' => 'Bukti harus berupa file gambar.',
             'foto.*.mimes' => 'Format foto yang diperbolehkan hanya JPG, JPEG, dan PNG.',
-            'foto.*.max' => 'Ukuran setiap foto maksimal 5 MB.',
+            'foto.*.max' => 'Ukuran setiap foto maksimal 3 MB.',
         ]);
 
         if (!$laporan && count($validated['foto'] ?? []) > 3) {
