@@ -1,7 +1,6 @@
 <?php
 
 use App\Http\Controllers\Api\ForgotPasswordController;
-use App\Http\Controllers\Api\EmailVerificationController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\MobileApiController;
@@ -22,12 +21,10 @@ Route::post('/forgot-password/send-otp', [ForgotPasswordController::class, 'send
     ->middleware('throttle:3,1');
 Route::post('/forgot-password/verify-otp', [ForgotPasswordController::class, 'verifyOtp']);
 Route::post('/forgot-password/reset', [ForgotPasswordController::class, 'resetPassword']);
-Route::post('/email-verification/verify-otp', [EmailVerificationController::class, 'verifyOtp'])
-    ->middleware('throttle:10,1');
-Route::post('/email-verification/resend-otp', [EmailVerificationController::class, 'resendOtp'])
-    ->middleware('throttle:3,1');
 
 Route::get('/informasi', [MobileApiController::class, 'informations']);
+Route::get('/informasi/{id}/gambar', [MobileApiController::class, 'informationImage'])
+    ->whereNumber('id');
 
 Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);

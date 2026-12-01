@@ -15,6 +15,7 @@ class MobileApiController extends Controller
     public function informations()
     {
         $storageBaseUrl = request()->getSchemeAndHttpHost().'/storage/';
+        $informationImageBaseUrl = request()->getSchemeAndHttpHost().'/api/informasi/';
         $informasis = Informasi::query()
             ->where('status', 'published')
             ->where(function ($query) {
@@ -22,15 +23,49 @@ class MobileApiController extends Controller
                     ->orWhereDate('tanggal_publish', '<=', today());
             })
             ->latest('tanggal_publish')
-            ->get(['id', 'judul', 'konten', 'gambar', 'video_url', 'video_path', 'tanggal_publish'])
-            ->map(function (Informasi $informasi) use ($storageBaseUrl) {
-                $informasi->gambar_url = $informasi->gambar ? $storageBaseUrl.$informasi->gambar : null;
+            ->orderByDesc('id')
+            ->paginate(10, ['id', 'judul', 'konten', 'gambar', 'video_url', 'video_path', 'tanggal_publish']);
+
+        $informasis->getCollection()->transform(function (Informasi $informasi) use ($storageBaseUrl, $informationImageBaseUrl) {
+                $informasi->gambar_url = $informasi->gambar
+                    ? $informationImageBaseUrl.$informasi->id.'/gambar'
+                    : null;
                 $informasi->video_file_url = $informasi->video_path ? $storageBaseUrl.$informasi->video_path : null;
 
                 return $informasi;
             });
 
-        return response()->json(['status' => 'success', 'data' => $informasis]);
+        return response()->json([
+            'status' => 'success',
+            'data' => $informasis->items(),
+            'current_page' => $informasis->currentPage(),
+            'last_page' => $informasis->lastPage(),
+            'per_page' => $informasis->perPage(),
+            'total' => $informasis->total(),
+        ]);
+    }
+
+    public function informationImage(int $id)
+    {
+        $informasi = Informasi::query()
+            ->where('status', 'published')
+            ->where(function ($query) {
+                $query->whereNull('tanggal_publish')
+                    ->orWhereDate('tanggal_publish', '<=', today());
+            })
+            ->findOrFail($id);
+
+        abort_unless(
+            $informasi->gambar && Storage::disk('public')->exists($informasi->gambar),
+            404
+        );
+
+        return Storage::disk('public')->response(
+            $informasi->gambar,
+            basename($informasi->gambar),
+            ['Cache-Control' => 'public, max-age=3600'],
+            'inline'
+        );
     }
 
     public function reports(Request $request)
