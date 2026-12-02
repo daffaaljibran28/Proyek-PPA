@@ -73,9 +73,10 @@
             <!-- Bukti Lampiran -->
             <div class="bg-white p-6 rounded-2xl border border-rose-100 shadow-sm">
                 <h3 class="font-bold text-rose-600 mb-4">Bukti Lampiran</h3>
-                @if($laporan->bukti_lampiran)
+                @if($laporan->evidenceFiles->isNotEmpty())
                     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                        @foreach(array_values(array_filter(array_map('trim', explode(',', $laporan->bukti_lampiran)))) as $index => $path)
+                        @foreach($laporan->evidenceFiles as $index => $evidence)
+                            @php($path = $evidence->path)
                             <a href="{{ str_starts_with($path, 'laporan/' . $laporan->id_laporan . '/') ? route('laporan.evidence', [$laporan->id_laporan, $index]) : asset('storage/' . $path) }}" target="_blank" rel="noopener" class="block">
                                 @if(str_starts_with($path, 'laporan/' . $laporan->id_laporan . '/'))
                                     <img src="{{ route('laporan.evidence', [$laporan->id_laporan, $index]) }}" alt="Bukti foto pengaduan" class="aspect-square w-full rounded-lg border border-gray-200 object-cover">

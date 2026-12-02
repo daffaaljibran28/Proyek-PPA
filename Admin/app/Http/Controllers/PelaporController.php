@@ -136,14 +136,14 @@ class PelaporController extends Controller
             'id_pengguna' => $userId,
             'nama_pelapor' => $request->user()->name,
             'status_penanganan' => 'Menunggu Verifikasi',
-            'riwayat_status' => [[
-                'status' => 'Menunggu Verifikasi',
-                'pesan' => null,
-                'pada' => now()->toIso8601String(),
-                'oleh' => 'Sistem',
-            ]],
         ]);
-        
+
+        $laporan->appendStatusHistory([
+            'status' => 'Menunggu Verifikasi',
+            'pesan' => null,
+            'pada' => now()->toIso8601String(),
+            'oleh' => 'Sistem',
+        ]);
         $this->appendPhotos($laporan, $photos);
 
         return redirect()->route('pelapor.laporan.show', $laporan->id_laporan)
@@ -497,7 +497,7 @@ class PelaporController extends Controller
 
     private function photoReferences(Laporan $laporan): array
     {
-        return array_values(array_filter(array_map('trim', explode(',', (string) $laporan->bukti_lampiran))));
+        return $laporan->evidenceFiles()->pluck('path')->all();
     }
 
     private function replacePhotos(Laporan $laporan, array $photos): void
@@ -521,9 +521,7 @@ class PelaporController extends Controller
             $newReferences[] = $photo->storeAs($directory, $filename, 'local');
         }
 
-        $value = implode(', ', $newReferences);
-        $laporan->bukti_lampiran = $value;
-        $laporan->save();
+        $laporan->replaceEvidencePaths($newReferences);
     }
 
     private function appendPhotos(Laporan $laporan, array $photos): void
@@ -532,18 +530,14 @@ class PelaporController extends Controller
             return;
         }
 
-        $references = $this->photoReferences($laporan);
         $directory = 'laporan/' . $laporan->id_laporan;
         Storage::disk('local')->makeDirectory($directory);
         foreach ($photos as $photo) {
             $extension = strtolower($photo->getClientOriginalExtension());
             $filename = Str::random(16) . '.' . $extension;
-            $references[] = $photo->storeAs($directory, $filename, 'local');
+            $path = $photo->storeAs($directory, $filename, 'local');
+            $laporan->addEvidencePath($path);
         }
-
-        $value = implode(', ', $references);
-        $laporan->bukti_lampiran = $value;
-        $laporan->save();
     }
 
 }

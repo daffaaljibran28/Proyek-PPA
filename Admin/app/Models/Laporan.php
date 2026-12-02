@@ -87,16 +87,25 @@ class Laporan extends Model
                     $entry->metadata ?? [],
                     array_flip(array_merge(
                         self::LEGACY_HISTORY_FIELDS,
-                        ['status', 'pesan', 'pada', 'oleh']
+                        [
+                            'status',
+                            'pesan',
+                            'pada',
+                            'oleh',
+                            'pesan_status',
+                            'waktu_perubahan',
+                            'dicatat_oleh',
+                            'metadata',
+                        ]
                     ))
                 );
                 $metadata = self::withoutLegacyHistoryFields($metadata);
 
                 return array_merge([
                     'status' => $entry->status,
-                    'pesan' => $entry->pesan,
-                    'pada' => $entry->pada,
-                    'oleh' => $entry->oleh,
+                    'pesan' => $entry->pesan_status,
+                    'pada' => $entry->waktu_perubahan,
+                    'oleh' => $entry->dicatat_oleh,
                 ], $metadata);
             })
             ->all();
@@ -156,17 +165,28 @@ class Laporan extends Model
     {
         $entry = self::withoutLegacyHistoryFields($entry);
         $knownFields = ['status', 'pesan', 'pada', 'oleh'];
+        $metadataFields = array_merge(
+            self::LEGACY_HISTORY_FIELDS,
+            $knownFields,
+            ['pesan_status', 'waktu_perubahan', 'dicatat_oleh', 'metadata']
+        );
         if (array_key_exists('metadata', $entry)
             && $entry['metadata'] !== null
             && ! is_array($entry['metadata'])) {
             throw new InvalidArgumentException('Metadata riwayat status harus berupa array.');
         }
 
-        $historyEntry = array_intersect_key($entry, array_flip($knownFields));
-        $historyEntry['metadata'] = array_diff_key($entry, array_flip(array_merge(
-            $knownFields,
-            ['metadata']
-        ))) ?: null;
+        $historyEntry = array_intersect_key($entry, array_flip(['status']));
+        foreach ([
+            'pesan' => 'pesan_status',
+            'pada' => 'waktu_perubahan',
+            'oleh' => 'dicatat_oleh',
+        ] as $inputField => $column) {
+            if (array_key_exists($inputField, $entry)) {
+                $historyEntry[$column] = $entry[$inputField];
+            }
+        }
+        $historyEntry['metadata'] = array_diff_key($entry, array_flip($metadataFields)) ?: null;
 
         if (is_array($entry['metadata'] ?? null)) {
             $historyEntry['metadata'] = array_merge(
@@ -175,7 +195,7 @@ class Laporan extends Model
             );
             $historyEntry['metadata'] = array_diff_key(
                 $historyEntry['metadata'],
-                array_flip(array_merge($knownFields, ['metadata']))
+                array_flip($metadataFields)
             );
             $historyEntry['metadata'] = self::withoutLegacyHistoryFields($historyEntry['metadata']);
             $historyEntry['metadata'] = $historyEntry['metadata'] ?: null;

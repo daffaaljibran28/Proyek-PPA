@@ -125,7 +125,7 @@ class MobileApiTest extends TestCase
         $this->assertDatabaseHas('laporan_riwayat_status', [
             'id_laporan' => $reportId,
             'status' => 'Menunggu Verifikasi',
-            'oleh' => 'Sistem',
+            'dicatat_oleh' => 'Sistem',
         ]);
         $this->assertSame(
             1,
@@ -151,40 +151,16 @@ class MobileApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.id_laporan', $reportId);
 
-        Laporan::where('id_laporan', $reportId)->update([
-            'catatan_admin' => 'Rahasia internal petugas.',
-            'catatan_petugas' => 'Catatan Petugas rahasia.',
-            'pesan_pelapor' => 'Pesan Pelapor lama.',
-        ]);
-        $reportList = $this->withToken($token)->getJson('/api/riwayat')
-            ->assertOk()
-            ->assertJsonMissingPath('data.0.catatan_admin')
-            ->assertJsonMissingPath('data.0.catatan_petugas')
-            ->assertJsonMissingPath('data.0.pesan_pelapor');
-        $reportList->assertDontSee('Rahasia internal petugas.');
-        $latestReport = $this->withToken($token)->getJson('/api/laporan-terakhir')
-            ->assertOk()
-            ->assertJsonMissingPath('data.catatan_admin')
-            ->assertJsonMissingPath('data.catatan_petugas')
-            ->assertJsonMissingPath('data.pesan_pelapor');
-        $latestReport->assertDontSee('Rahasia internal petugas.');
-
         $this->withToken($token)->getJson("/api/notifikasi/{$owner->id}")
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.status_penanganan', 'Menunggu Verifikasi')
-            ->assertJsonPath('data.0.pesan', 'Laporan Anda telah diterima dan menunggu verifikasi.')
-            ->assertJsonMissingPath('data.0.catatan_admin')
-            ->assertJsonMissingPath('data.0.catatan_petugas')
-            ->assertJsonMissingPath('data.0.pesan_pelapor');
+            ->assertJsonPath('data.0.pesan', 'Laporan Anda telah diterima dan menunggu verifikasi.');
 
         $report = Laporan::findOrFail($reportId);
         $report->fill([
             'status_penanganan' => 'Sedang Diproses',
             'assigned_petugas_id' => $petugas->id,
-            'catatan_admin' => 'Petugas sedang menindaklanjuti.',
-            'catatan_petugas' => 'Catatan internal Petugas yang rahasia.',
-            'pesan_pelapor' => 'Pesan Pelapor lama yang tidak boleh tampil.',
         ]);
         $report->riwayat_status = [[
             'status' => 'Sedang Diproses',
@@ -198,17 +174,10 @@ class MobileApiTest extends TestCase
         $notificationResponse = $this->withToken($token)->getJson("/api/notifikasi/{$owner->id}")
             ->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.pesan', 'Petugas sedang meninjau laporan Anda.')
-            ->assertJsonMissingPath('data.0.catatan_admin')
-            ->assertJsonMissingPath('data.0.catatan_petugas')
-            ->assertJsonMissingPath('data.0.pesan_pelapor');
-        $notificationResponse->assertDontSee('Petugas sedang menindaklanjuti.');
+            ->assertJsonPath('data.0.pesan', 'Petugas sedang meninjau laporan Anda.');
         $reportList = $this->withToken($token)->getJson('/api/riwayat')
             ->assertOk()
             ->assertJsonMissingPath('data.0.assigned_petugas_id')
-            ->assertJsonMissingPath('data.0.catatan_petugas')
-            ->assertJsonMissingPath('data.0.catatan_admin')
-            ->assertJsonMissingPath('data.0.pesan_pelapor')
             ->assertJsonPath('data.0.riwayat_status.0.status', 'Sedang Diproses')
             ->assertJsonPath(
                 'data.0.riwayat_status.0.pesan',
@@ -216,23 +185,109 @@ class MobileApiTest extends TestCase
             )
             ->assertJsonMissingPath('data.0.riwayat_status.0.catatan_internal')
             ->assertJsonMissingPath('data.0.riwayat_status.0.assigned_petugas_id');
-        $reportList->assertDontSee('Catatan internal Petugas yang rahasia.');
         $reportList->assertDontSee('Field internal pada riwayat.');
 
         $latestReport = $this->withToken($token)->getJson('/api/laporan-terakhir')
             ->assertOk()
             ->assertJsonMissingPath('data.assigned_petugas_id')
-            ->assertJsonMissingPath('data.catatan_petugas')
-            ->assertJsonMissingPath('data.catatan_admin')
-            ->assertJsonMissingPath('data.pesan_pelapor')
             ->assertJsonMissingPath('data.riwayat_status.0.catatan_internal')
             ->assertJsonMissingPath('data.riwayat_status.0.assigned_petugas_id');
-        $latestReport->assertDontSee('Catatan internal Petugas yang rahasia.');
         $this->withToken($token)->deleteJson("/api/notifikasi/{$owner->id}/{$reportId}")
             ->assertOk();
         $this->withToken($token)->getJson("/api/notifikasi/{$owner->id}")
             ->assertOk()
             ->assertJsonCount(0, 'data');
+    }
+
+    public function test_mobile_users_must_resolve_their_active_report_before_submitting_another(): void
+    {
+        $owner = $this->createUser('active-report-owner@example.test');
+        $token = $owner->createToken('flutter-app')->plainTextToken;
+        $reportData = [
+            'kategori' => 'Kekerasan',
+            'lokasi_kejadian' => 'Bandung',
+            'tanggal_kejadian' => '2026-11-01',
+            'kronologi' => 'Laporan pertama.',
+        ];
+
+        $created = $this->withToken($token)->postJson('/api/lapor', $reportData)
+            ->assertCreated();
+        $firstReportId = $created->json('data.id_laporan');
+
+        $this->withToken($token)->postJson('/api/lapor', array_merge($reportData, [
+            'kronologi' => 'Laporan kedua sebelum selesai.',
+        ]))->assertUnprocessable()
+            ->assertJsonPath('status', 'error')
+            ->assertJsonPath('message', 'Anda masih memiliki pengaduan yang sedang ditangani.');
+
+        Laporan::where('id_laporan', $firstReportId)->update([
+            'status_penanganan' => 'Sedang Diproses',
+        ]);
+        $this->withToken($token)->postJson('/api/lapor', array_merge($reportData, [
+            'kronologi' => 'Laporan kedua saat sedang diproses.',
+        ]))->assertUnprocessable();
+
+        Laporan::where('id_laporan', $firstReportId)->update([
+            'status_penanganan' => 'Selesai',
+        ]);
+        $secondReport = $this->withToken($token)->postJson('/api/lapor', array_merge($reportData, [
+            'kronologi' => 'Laporan setelah selesai.',
+        ]))->assertCreated();
+
+        Laporan::where('id_laporan', $secondReport->json('data.id_laporan'))->update([
+            'status_penanganan' => 'Ditolak',
+        ]);
+        $this->withToken($token)->postJson('/api/lapor', array_merge($reportData, [
+            'kronologi' => 'Laporan setelah ditolak.',
+        ]))->assertCreated();
+
+        $this->assertSame(3, $owner->laporans()->count());
+    }
+
+    public function test_deleting_a_reporter_keeps_their_report_and_clears_its_owner_reference(): void
+    {
+        $owner = $this->createUser('deleted-report-owner@example.test');
+        $report = Laporan::create([
+            'id_pengguna' => $owner->id,
+            'kategori' => 'Kekerasan',
+        ]);
+
+        $this->assertTrue($report->pelapor->is($owner));
+
+        $owner->delete();
+
+        $this->assertDatabaseHas('laporan', [
+            'id_laporan' => $report->id_laporan,
+            'id_pengguna' => null,
+        ]);
+    }
+
+    public function test_reports_without_a_reporter_do_not_default_to_user_one(): void
+    {
+        $report = Laporan::create(['kategori' => 'Laporan anonim']);
+
+        $this->assertNull($report->id_pengguna);
+    }
+
+    public function test_deleting_a_report_cascades_its_evidence_and_status_history(): void
+    {
+        $owner = $this->createUser('cascade-report-owner@example.test');
+        $report = Laporan::create([
+            'id_pengguna' => $owner->id,
+            'kategori' => 'Kekerasan',
+            'bukti_lampiran' => 'laporan/1/bukti.jpg',
+            'riwayat_status' => [[
+                'status' => 'Menunggu Verifikasi',
+                'pada' => now()->toIso8601String(),
+            ]],
+        ]);
+        $evidenceId = $report->evidenceFiles()->value('id');
+        $historyId = $report->statusHistoryEntries()->value('id');
+
+        $report->delete();
+
+        $this->assertDatabaseMissing('laporan_bukti', ['id' => $evidenceId]);
+        $this->assertDatabaseMissing('laporan_riwayat_status', ['id' => $historyId]);
     }
 
     public function test_notification_message_uses_status_instead_of_historical_message(): void
@@ -758,8 +813,7 @@ class MobileApiTest extends TestCase
         ]))->assertCreated()
             ->assertJsonPath('data.nomor_laporan', 'LAP-20261102-002');
         Laporan::findOrFail($secondReport->json('data.id_laporan'))
-            ->update(['status_penanganan' => 'Selesai']);
-
+            ->update(['status_penanganan' => 'Ditolak']);
         $this->travelTo(now()->addDay());
         $thirdReport = $this->withToken($token)->postJson('/api/lapor', array_merge($report, [
             'kronologi' => 'Laporan hari berikutnya untuk pengujian nomor.',

@@ -138,14 +138,8 @@ class MobileApiController extends Controller
             'status_penanganan' => 'Menunggu Verifikasi',
         ]);
 
-        $paths = [];
         foreach ($request->file('bukti_lampiran', []) as $file) {
-            $paths[] = $file->store('laporan/'.$report->id_laporan, 'local');
-        }
-
-        if ($paths !== []) {
-            $report->bukti_lampiran = implode(',', $paths);
-            $report->save();
+            $report->addEvidencePath($file->store('laporan/'.$report->id_laporan, 'local'));
         }
 
         $report->appendStatusHistory([
@@ -198,10 +192,10 @@ class MobileApiController extends Controller
             'Laporan hanya dapat dihapus sebelum mulai diproses.'
         );
         $directory = 'laporan/'.$report->id_laporan.'/';
-        $paths = array_values(array_filter(
-            array_map('trim', explode(',', (string) $report->bukti_lampiran)),
-            fn (string $path) => str_starts_with($path, $directory)
-        ));
+        $paths = $report->evidenceFiles()
+            ->where('path', 'like', $directory.'%')
+            ->pluck('path')
+            ->all();
 
         $report->delete();
         Storage::disk('local')->delete($paths);
@@ -212,10 +206,7 @@ class MobileApiController extends Controller
     public function evidence(Request $request, int $id, int $index)
     {
         $report = $this->ownedReport($request, $id);
-        $files = array_values(array_filter(array_map(
-            'trim',
-            explode(',', (string) $report->bukti_lampiran)
-        )));
+        $files = $report->evidenceFiles()->pluck('path')->all();
         $path = $files[$index] ?? abort(404);
 
         abort_unless(
