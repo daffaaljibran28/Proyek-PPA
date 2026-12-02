@@ -6,6 +6,8 @@ use App\Models\Informasi;
 use App\Models\Laporan;
 use App\Models\User;
 use App\Mail\VerificationOtpMail;
+use App\Notifications\MobileReportNotification;
+use App\Notifications\PenugasanAwalPetugasNotification;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -113,6 +115,26 @@ class MobileApiTest extends TestCase
         $reportId = $created->json('data.id_laporan');
         $this->assertNotEmpty($created->json('data.bukti_lampiran'));
         Storage::disk('local')->assertExists($created->json('data.bukti_lampiran'));
+        $this->assertDatabaseHas('laporan_bukti', [
+            'id_laporan' => $reportId,
+            'path' => $created->json('data.bukti_lampiran'),
+        ]);
+        $created->assertJsonCount(1, 'data.riwayat_status')
+            ->assertJsonPath('data.riwayat_status.0.status', 'Menunggu Verifikasi')
+            ->assertJsonPath('data.riwayat_status.0.oleh', 'Sistem');
+        $this->assertDatabaseHas('laporan_riwayat_status', [
+            'id_laporan' => $reportId,
+            'status' => 'Menunggu Verifikasi',
+            'oleh' => 'Sistem',
+        ]);
+        $this->assertSame(
+            1,
+            Laporan::findOrFail($reportId)
+                ->statusHistoryEntries()
+                ->where('status', 'Menunggu Verifikasi')
+                ->count()
+        );
+        $this->assertTrue($owner->laporans()->whereKey($reportId)->exists());
 
         Laporan::create([
             'id_pengguna' => $other->id,
@@ -156,21 +178,23 @@ class MobileApiTest extends TestCase
             ->assertJsonMissingPath('data.0.catatan_petugas')
             ->assertJsonMissingPath('data.0.pesan_pelapor');
 
-        Laporan::where('id_laporan', $reportId)->update([
+        $report = Laporan::findOrFail($reportId);
+        $report->fill([
             'status_penanganan' => 'Sedang Diproses',
             'assigned_petugas_id' => $petugas->id,
             'catatan_admin' => 'Petugas sedang menindaklanjuti.',
             'catatan_petugas' => 'Catatan internal Petugas yang rahasia.',
             'pesan_pelapor' => 'Pesan Pelapor lama yang tidak boleh tampil.',
-            'riwayat_status' => json_encode([[
-                'status' => 'Sedang Diproses',
-                'pesan' => 'Pesan historis yang tidak menjadi sumber notifikasi.',
-                'pada' => now()->toIso8601String(),
-                'oleh' => 'Petugas',
-                'catatan_internal' => 'Field internal pada riwayat.',
-                'assigned_petugas_id' => $petugas->id,
-            ]]),
         ]);
+        $report->riwayat_status = [[
+            'status' => 'Sedang Diproses',
+            'pesan' => 'Pesan historis yang tidak menjadi sumber notifikasi.',
+            'pada' => now()->toIso8601String(),
+            'oleh' => 'Petugas',
+            'catatan_internal' => 'Field internal pada riwayat.',
+            'assigned_petugas_id' => $petugas->id,
+        ]];
+        $report->save();
         $notificationResponse = $this->withToken($token)->getJson("/api/notifikasi/{$owner->id}")
             ->assertOk()
             ->assertJsonCount(1, 'data')
@@ -250,6 +274,248 @@ class MobileApiTest extends TestCase
             ->assertJsonPath('data.0.pesan', 'Laporan Anda sedang ditindaklanjuti oleh petugas.');
     }
 
+    public function test_mobile_report_creation_persists_a_database_notification(): void
+    {
+        $owner = $this->createUser('mobile-notification-owner@example.test');
+        $report = $this->createMobileReportFor($owner);
+        $notification = $owner->notifications()->firstOrFail();
+
+        $this->assertSame(MobileReportNotification::class, $notification->type);
+        $this->assertSame([
+            'event' => MobileReportNotification::EVENT_CREATED,
+            'report_id' => $report->id_laporan,
+            'report_number' => $report->nomor_laporan,
+            'status' => 'Menunggu Verifikasi',
+            'message' => 'Laporan Anda telah diterima dan menunggu verifikasi.',
+        ], $notification->data);
+    }
+
+    public function test_mobile_notification_api_is_scoped_and_supports_unread_and_read_state(): void
+    {
+        $owner = $this->createUser('mobile-notification-api-owner@example.test');
+        $other = $this->createUser('mobile-notification-api-other@example.test');
+        $ownerReport = $this->createMobileReportFor($owner);
+        $otherReport = $this->createMobileReportFor($other);
+        $owner->notify(new PenugasanAwalPetugasNotification(
+            (int) $ownerReport->id_laporan,
+            $ownerReport->nomor_laporan,
+            now()->toIso8601String()
+        ));
+
+        $ownerNotification = $owner->notifications()
+            ->where('type', MobileReportNotification::class)
+            ->firstOrFail();
+        $otherNotification = $other->notifications()
+            ->where('type', MobileReportNotification::class)
+            ->firstOrFail();
+        $ownerToken = $owner->createToken('flutter-app')->plainTextToken;
+
+        $this->resetAuthGuard();
+        $this->withToken($ownerToken)->getJson('/api/notifikasi')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.report_id', $ownerReport->id_laporan)
+            ->assertJsonMissing(['report_id' => $otherReport->id_laporan]);
+        $this->withToken($ownerToken)->getJson('/api/notifikasi/unread-count')
+            ->assertOk()
+            ->assertJsonPath('data.unread_count', 1);
+
+        $this->withToken($ownerToken)
+            ->patchJson("/api/notifikasi/{$otherNotification->id}/read")
+            ->assertNotFound();
+        $this->assertNull($otherNotification->fresh()->read_at);
+
+        $this->withToken($ownerToken)
+            ->patchJson("/api/notifikasi/{$ownerNotification->id}/read")
+            ->assertOk()
+            ->assertJsonPath('data.id', $ownerNotification->id);
+        $this->assertNotNull($ownerNotification->fresh()->read_at);
+        $this->withToken($ownerToken)->getJson('/api/notifikasi/unread-count')
+            ->assertOk()
+            ->assertJsonPath('data.unread_count', 0);
+    }
+
+    public function test_admin_status_notifications_are_created_only_for_real_mobile_report_transitions(): void
+    {
+        $owner = $this->createUser('mobile-admin-status-owner@example.test');
+        $report = $this->createMobileReportFor($owner);
+        $admin = User::create([
+            'name' => 'Admin Notifikasi',
+            'email' => 'mobile-admin-status@example.test',
+            'password' => Hash::make('Password123!'),
+            'role' => 'admin',
+        ]);
+
+        $this->actingAs($admin)
+            ->put("/laporan/{$report->id_laporan}/status", [
+                'status_penanganan' => 'Menunggu Verifikasi',
+            ])
+            ->assertRedirect();
+        $this->assertSame(
+            1,
+            $owner->notifications()->where('type', MobileReportNotification::class)->count()
+        );
+
+        $this->actingAs($admin)
+            ->put("/laporan/{$report->id_laporan}/status", [
+                'status_penanganan' => 'Ditolak',
+            ])
+            ->assertRedirect();
+        $this->assertSame(
+            2,
+            $owner->notifications()->where('type', MobileReportNotification::class)->count()
+        );
+
+        $statusNotification = $owner->notifications()
+            ->where('type', MobileReportNotification::class)
+            ->where('data->event', MobileReportNotification::EVENT_STATUS_CHANGED)
+            ->firstOrFail();
+        $this->assertSame('Ditolak', $statusNotification->data['status']);
+        $this->assertSame(
+            'Laporan Anda ditolak. Silakan periksa detail laporan untuk informasi lebih lanjut.',
+            $statusNotification->data['message']
+        );
+
+        $this->actingAs($admin)
+            ->put("/laporan/{$report->id_laporan}/status", [
+                'status_penanganan' => 'Ditolak',
+            ])
+            ->assertRedirect();
+        $this->assertSame(
+            2,
+            $owner->notifications()->where('type', MobileReportNotification::class)->count()
+        );
+    }
+
+    public function test_petugas_status_transition_notifies_mobile_report_owner_once(): void
+    {
+        $owner = $this->createUser('mobile-petugas-status-owner@example.test');
+        $report = $this->createMobileReportFor($owner);
+        $petugas = User::create([
+            'name' => 'Petugas Notifikasi',
+            'email' => 'mobile-petugas-status@example.test',
+            'password' => Hash::make('Password123!'),
+            'role' => 'petugas',
+            'is_active' => true,
+        ]);
+        $admin = User::create([
+            'name' => 'Admin Penugasan',
+            'email' => 'mobile-petugas-admin@example.test',
+            'password' => Hash::make('Password123!'),
+            'role' => 'admin',
+        ]);
+
+        $this->actingAs($admin)
+            ->put("/laporan/{$report->id_laporan}/status", [
+                'status_penanganan' => 'Sedang Diproses',
+                'assigned_petugas_id' => $petugas->id,
+            ])
+            ->assertRedirect();
+        $this->resetAuthGuard();
+
+        $petugasToken = $petugas->createToken('flutter-petugas')->plainTextToken;
+        $this->withToken($petugasToken)
+            ->patchJson("/api/petugas/laporan/{$report->id_laporan}/penanganan", [
+                'status_penanganan' => 'Diproses',
+            ])
+            ->assertOk();
+
+        $this->assertSame(
+            3,
+            $owner->notifications()->where('type', MobileReportNotification::class)->count()
+        );
+        $statusNotification = $owner->notifications()
+            ->where('type', MobileReportNotification::class)
+            ->where('data->event', MobileReportNotification::EVENT_STATUS_CHANGED)
+            ->where('data->status', 'Diproses')
+            ->firstOrFail();
+        $this->assertSame(
+            'Laporan Anda sedang ditindaklanjuti oleh petugas.',
+            $statusNotification->data['message']
+        );
+
+        $this->withToken($petugasToken)
+            ->patchJson("/api/petugas/laporan/{$report->id_laporan}/penanganan", [
+                'status_penanganan' => 'Diproses',
+            ])
+            ->assertUnprocessable();
+        $this->assertSame(
+            3,
+            $owner->notifications()->where('type', MobileReportNotification::class)->count()
+        );
+    }
+
+    public function test_web_report_creation_and_status_change_do_not_create_mobile_notifications(): void
+    {
+        Storage::fake('local');
+        $owner = $this->createUser('web-report-notification-owner@example.test');
+
+        $this->actingAs($owner)->post('/pelapor/pengaduan', [
+            'kategori' => 'Kekerasan terhadap Perempuan',
+            'sebagai' => 'Korban',
+            'lokasi_kejadian' => 'Bandung Kota',
+            'tanggal_kejadian' => today()->toDateString(),
+            'kronologi' => str_repeat('Uraian kejadian untuk pengujian laporan web. ', 3),
+            'foto' => [UploadedFile::fake()->image('bukti.jpg')],
+        ])->assertRedirect();
+
+        $report = $owner->laporans()->firstOrFail();
+        $this->assertSame(0, $owner->notifications()->count());
+
+        $admin = User::create([
+            'name' => 'Admin Laporan Web',
+            'email' => 'web-report-notification-admin@example.test',
+            'password' => Hash::make('Password123!'),
+            'role' => 'admin',
+        ]);
+        $this->actingAs($admin)
+            ->put("/laporan/{$report->id_laporan}/status", [
+                'status_penanganan' => 'Ditolak',
+            ])
+            ->assertRedirect();
+
+        $this->assertSame(0, $owner->notifications()->count());
+    }
+
+    public function test_mobile_unresolved_reports_block_new_reports_but_terminal_statuses_allow_them(): void
+    {
+        $owner = $this->createUser('unresolved-report-owner@example.test');
+        $token = $owner->createToken('flutter-app')->plainTextToken;
+        $reportData = [
+            'kategori' => 'Kekerasan',
+            'lokasi_kejadian' => 'Bandung',
+            'tanggal_kejadian' => '2026-11-01',
+            'kronologi' => 'Laporan untuk pengujian aturan unresolved.',
+        ];
+        $existing = Laporan::create([
+            'id_pengguna' => $owner->id,
+            'kategori' => 'Kekerasan',
+            'status_penanganan' => 'Menunggu Verifikasi',
+        ]);
+
+        $this->withToken($token)->postJson('/api/lapor', $reportData)
+            ->assertUnprocessable()
+            ->assertJsonPath('status', 'error');
+        $this->assertSame(1, Laporan::where('id_pengguna', $owner->id)->count());
+
+        $existing->update(['status_penanganan' => 'Sedang Diproses']);
+        $this->withToken($token)->postJson('/api/lapor', $reportData)
+            ->assertUnprocessable()
+            ->assertJsonPath('status', 'error');
+        $this->assertSame(1, Laporan::where('id_pengguna', $owner->id)->count());
+
+        $existing->update(['status_penanganan' => 'Selesai']);
+        $completedResponse = $this->withToken($token)->postJson('/api/lapor', $reportData)
+            ->assertCreated();
+        $this->assertSame(2, Laporan::where('id_pengguna', $owner->id)->count());
+        Laporan::findOrFail($completedResponse->json('data.id_laporan'))
+            ->update(['status_penanganan' => 'Ditolak']);
+
+        $this->withToken($token)->postJson('/api/lapor', $reportData)
+            ->assertCreated();
+        $this->assertSame(3, Laporan::where('id_pengguna', $owner->id)->count());
+    }
+
     public function test_mobile_report_evidence_size_limit_is_three_megabytes(): void
     {
         Storage::fake('local');
@@ -272,17 +538,21 @@ class MobileApiTest extends TestCase
             );
         };
 
-        $this->withToken($token)->post('/api/lapor', $reportData + [
+        $firstReportResponse = $this->withToken($token)->post('/api/lapor', $reportData + [
             'bukti_lampiran' => [
                 $fileWithSize('bukti.png', 3072 * 1024),
             ],
         ], ['Accept' => 'application/json'])->assertCreated();
+        Laporan::findOrFail($firstReportResponse->json('data.id_laporan'))
+            ->update(['status_penanganan' => 'Selesai']);
 
         $this->withToken($token)->post('/api/lapor', $reportData + [
             'bukti_lampiran' => [
                 $fileWithSize('bukti-besar.png', 3072 * 1024 + 1),
             ],
-        ], ['Accept' => 'application/json'])->assertUnprocessable();
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['bukti_lampiran.0']);
     }
 
     public function test_mobile_owner_can_load_private_evidence_but_other_users_cannot(): void
@@ -477,19 +747,26 @@ class MobileApiTest extends TestCase
             'kronologi' => 'Laporan untuk pengujian nomor.',
         ];
 
-        $this->withToken($token)->postJson('/api/lapor', $report)
+        $firstReport = $this->withToken($token)->postJson('/api/lapor', $report)
             ->assertCreated()
             ->assertJsonPath('data.nomor_laporan', 'LAP-20261102-001');
-        $this->withToken($token)->postJson('/api/lapor', array_merge($report, [
+        Laporan::findOrFail($firstReport->json('data.id_laporan'))
+            ->update(['status_penanganan' => 'Selesai']);
+
+        $secondReport = $this->withToken($token)->postJson('/api/lapor', array_merge($report, [
             'kronologi' => 'Laporan kedua untuk pengujian nomor.',
         ]))->assertCreated()
             ->assertJsonPath('data.nomor_laporan', 'LAP-20261102-002');
+        Laporan::findOrFail($secondReport->json('data.id_laporan'))
+            ->update(['status_penanganan' => 'Selesai']);
 
         $this->travelTo(now()->addDay());
-        $this->withToken($token)->postJson('/api/lapor', array_merge($report, [
+        $thirdReport = $this->withToken($token)->postJson('/api/lapor', array_merge($report, [
             'kronologi' => 'Laporan hari berikutnya untuk pengujian nomor.',
         ]))->assertCreated()
             ->assertJsonPath('data.nomor_laporan', 'LAP-20261103-001');
+        Laporan::findOrFail($thirdReport->json('data.id_laporan'))
+            ->update(['status_penanganan' => 'Selesai']);
     }
 
     public function test_mobile_report_endpoints_require_authentication(): void
@@ -589,5 +866,26 @@ class MobileApiTest extends TestCase
             'password' => Hash::make('password123'),
             'email_verified_at' => now(),
         ]);
+    }
+
+    private function createMobileReportFor(User $owner): Laporan
+    {
+        $this->resetAuthGuard();
+        $response = $this->withToken($owner->createToken('flutter-app')->plainTextToken)
+            ->postJson('/api/lapor', [
+                'kategori' => 'Kekerasan',
+                'lokasi_kejadian' => 'Bandung',
+                'tanggal_kejadian' => '2026-11-01',
+                'kronologi' => 'Laporan mobile untuk pengujian notifikasi database.',
+            ])
+            ->assertCreated();
+
+        return Laporan::findOrFail($response->json('data.id_laporan'));
+    }
+
+    private function resetAuthGuard(): void
+    {
+        $this->flushHeaders();
+        Auth::forgetGuards();
     }
 }

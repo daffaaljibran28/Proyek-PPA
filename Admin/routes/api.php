@@ -53,6 +53,10 @@ Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function 
             ->whereNumber('id')
             ->whereNumber('index');
 
+        Route::get('/notifikasi', [MobileApiController::class, 'databaseNotifications']);
+        Route::get('/notifikasi/unread-count', [MobileApiController::class, 'mobileUnreadNotificationCount']);
+        Route::patch('/notifikasi/{notificationId}/read', [MobileApiController::class, 'markMobileNotificationAsRead'])
+            ->whereUuid('notificationId');
         Route::get('/notifikasi/{userId}', [MobileApiController::class, 'notifications'])->whereNumber('userId');
         Route::delete('/notifikasi/{userId}/{reportId}', [MobileApiController::class, 'dismissNotification'])
             ->whereNumber('userId')

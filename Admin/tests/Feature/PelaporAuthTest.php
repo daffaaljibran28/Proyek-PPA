@@ -298,14 +298,27 @@ class PelaporAuthTest extends TestCase
             ->assertSee('google.com/maps/search/?api=1', false);
     }
 
-    public function test_pelapor_cannot_submit_another_report_while_the_latest_is_active(): void
+    public function test_pelapor_cannot_submit_another_report_while_any_report_is_unresolved(): void
     {
         $user = $this->createPelapor();
+        $olderCreatedAt = now()->subDay();
+        $newerCreatedAt = now();
+
         Laporan::create([
             'id_pengguna' => $user->id,
             'nama_pelapor' => $user->name,
             'kategori' => 'Kekerasan terhadap Anak',
             'status_penanganan' => 'Menunggu Verifikasi',
+            'created_at' => $olderCreatedAt,
+            'updated_at' => $olderCreatedAt,
+        ]);
+        Laporan::create([
+            'id_pengguna' => $user->id,
+            'nama_pelapor' => $user->name,
+            'kategori' => 'Kekerasan terhadap Perempuan',
+            'status_penanganan' => 'Ditolak',
+            'created_at' => $newerCreatedAt,
+            'updated_at' => $newerCreatedAt,
         ]);
 
         $response = $this->actingAs($user)->post('/pelapor/pengaduan', [
@@ -319,7 +332,7 @@ class PelaporAuthTest extends TestCase
 
         $response->assertRedirect();
         $response->assertSessionHas('error');
-        $this->assertDatabaseCount('laporan', 1);
+        $this->assertDatabaseCount('laporan', 2);
     }
 
     public function test_report_validation_requires_long_text_with_letters_a_location_and_a_photo(): void

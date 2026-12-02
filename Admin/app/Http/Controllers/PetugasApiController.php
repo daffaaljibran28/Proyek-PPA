@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Laporan;
+use App\Notifications\MobileReportNotification;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -126,6 +127,9 @@ class PetugasApiController extends Controller
             ],
             'page',
             $validated['page'] ?? 1
+        );
+        $reports->getCollection()->each(
+            static fn (Laporan $report) => $report->makeHidden(['bukti_lampiran', 'riwayat_status'])
         );
 
         return response()->json([
@@ -315,6 +319,7 @@ class PetugasApiController extends Controller
             if (! $report->save()) {
                 throw new \RuntimeException('Gagal menyimpan perubahan penanganan laporan.');
             }
+            MobileReportNotification::notifyStatusChangedForMobileReport($report);
 
             $period = $this->ensureActiveAssignmentPeriodForHandling(
                 $report,

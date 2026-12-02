@@ -38,6 +38,9 @@ class AdminInformasiTest extends TestCase
 
         $informasi = Informasi::firstOrFail();
         $this->assertStringStartsWith('informasi/videos/', $informasi->video_path);
+        $this->assertSame(auth()->id(), $informasi->created_by);
+        $this->assertSame('Admin Uji', $informasi->creator->name);
+        $this->assertTrue(auth()->user()->createdInformation()->whereKey($informasi->id)->exists());
         Storage::disk('public')->assertExists($informasi->video_path);
 
         $this->actingAs(User::create([
@@ -51,6 +54,49 @@ class AdminInformasiTest extends TestCase
             ->assertOk()
             ->assertSee('<video controls playsinline', false)
             ->assertSee('/storage/'.$informasi->video_path, false);
+    }
+
+    public function test_deleting_an_information_creator_preserves_information(): void
+    {
+        $creator = auth()->user();
+        $informasi = Informasi::create([
+            'judul' => 'Informasi tetap ada',
+            'konten' => 'Konten edukasi.',
+            'status' => 'draf',
+            'created_by' => $creator->id,
+        ]);
+
+        $creator->delete();
+
+        $this->assertDatabaseHas('informasis', [
+            'id' => $informasi->id,
+            'created_by' => null,
+        ]);
+    }
+
+    public function test_information_index_shows_creator_and_fallback_for_missing_creator(): void
+    {
+        $creator = auth()->user();
+        Informasi::create([
+            'judul' => 'Informasi dengan creator',
+            'konten' => 'Konten edukasi.',
+            'status' => 'draf',
+            'tanggal_publish' => today(),
+            'created_by' => $creator->id,
+        ]);
+        Informasi::create([
+            'judul' => 'Informasi tanpa creator',
+            'konten' => 'Konten edukasi.',
+            'status' => 'draf',
+            'tanggal_publish' => today(),
+        ]);
+
+        $this->get(route('admin.informasi.index'))
+            ->assertOk()
+            ->assertSee('Dibuat Oleh')
+            ->assertSee('Admin Uji')
+            ->assertSee('Informasi tanpa creator')
+            ->assertSee('<td class="py-4 px-4 text-gray-600">-</td>', false);
     }
 
     public function test_create_and_edit_forms_show_the_unified_attachment_selector(): void

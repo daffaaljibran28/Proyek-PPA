@@ -62,17 +62,23 @@ class PelaporController extends Controller
         }
 
         $laporans = $query->latest()->paginate(10)->withQueryString();
-        $laporanTerakhir = Laporan::where('id_pengguna', $request->user()->id)->latest()->first();
-        $canCreateReport = !$laporanTerakhir || in_array($laporanTerakhir->status_penanganan, ['Selesai', 'Ditolak'], true);
+        $laporanAktif = Laporan::where('id_pengguna', $request->user()->id)
+            ->unresolved()
+            ->latest()
+            ->first();
+        $canCreateReport = !$laporanAktif;
 
         return view('pelapor.laporan.index', compact('laporans', 'status', 'canCreateReport'));
     }
 
     public function create(Request $request)
     {
-        $laporanTerakhir = Laporan::where('id_pengguna', $request->user()->id)->latest()->first();
-        if ($laporanTerakhir && !in_array($laporanTerakhir->status_penanganan, ['Selesai', 'Ditolak'], true)) {
-            return redirect()->route('pelapor.laporan.show', $laporanTerakhir->id_laporan)
+        $laporanAktif = Laporan::where('id_pengguna', $request->user()->id)
+            ->unresolved()
+            ->latest()
+            ->first();
+        if ($laporanAktif) {
+            return redirect()->route('pelapor.laporan.show', $laporanAktif->id_laporan)
                 ->with('error', 'Anda masih memiliki pengaduan yang sedang ditangani.');
         }
 
@@ -89,9 +95,12 @@ class PelaporController extends Controller
         $userId = $request->user()->id;
 
         // 1. Cek apakah masih ada pengaduan yang aktif (belum Selesai/Ditolak)
-        $laporanTerakhir = Laporan::where('id_pengguna', $userId)->latest()->first();
-        if ($laporanTerakhir && !in_array($laporanTerakhir->status_penanganan, ['Selesai', 'Ditolak'], true)) {
-            return redirect()->route('pelapor.laporan.show', $laporanTerakhir->id_laporan)
+        $laporanAktif = Laporan::where('id_pengguna', $userId)
+            ->unresolved()
+            ->latest()
+            ->first();
+        if ($laporanAktif) {
+            return redirect()->route('pelapor.laporan.show', $laporanAktif->id_laporan)
                 ->with('error', 'Anda masih memiliki pengaduan yang sedang ditangani.');
         }
 
@@ -270,8 +279,9 @@ class PelaporController extends Controller
     {
         $state = $this->notificationState($request);
         $laporans = Laporan::where('id_pengguna', $request->user()->id)
-            ->whereNotNull('riwayat_status')
-            ->get(['id_laporan', 'riwayat_status']);
+            ->whereHas('statusHistoryEntries')
+            ->with('statusHistoryEntries')
+            ->get(['id_laporan']);
 
         foreach ($laporans as $laporan) {
             foreach ($laporan->riwayat_status ?? [] as $eventIndex => $entry) {

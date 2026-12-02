@@ -9,15 +9,20 @@ import '../screens/notifications_screen.dart';
 class BaseLayout extends StatelessWidget {
   final Widget child;
   final bool showBackButton;
+  final Listenable? notificationRefreshSignal;
+  final Future<void> Function()? onPullToRefresh;
 
   const BaseLayout({
     super.key,
     required this.child,
     this.showBackButton = false,
+    this.notificationRefreshSignal,
+    this.onPullToRefresh,
   });
 
   @override
   Widget build(BuildContext context) {
+    final pullToRefresh = onPullToRefresh;
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
       body: SafeArea(
@@ -113,7 +118,9 @@ class BaseLayout extends StatelessWidget {
                           ),
                     Row(
                       children: [
-                        const _NotificationBell(),
+                        _NotificationBell(
+                          refreshSignal: notificationRefreshSignal,
+                        ),
                         const SizedBox(width: 4),
                         PopupMenuButton<String>(
                           offset: const Offset(0, 45),
@@ -210,7 +217,13 @@ class BaseLayout extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: child,
+              child: pullToRefresh == null
+                  ? child
+                  : RefreshIndicator(
+                      color: AppTheme.primaryPink,
+                      onRefresh: pullToRefresh,
+                      child: child,
+                    ),
             ),
           ],
         ),
@@ -246,90 +259,140 @@ class _BaseHeaderWaveClipper extends CustomClipper<Path> {
 }
 
 class _NotificationBell extends StatefulWidget {
-  const _NotificationBell();
+  final Listenable? refreshSignal;
+
+  const _NotificationBell({this.refreshSignal});
 
   @override
   State<_NotificationBell> createState() => _NotificationBellState();
 }
 
-class _NotificationBellState extends State<_NotificationBell> {
-  late Future<List> _notifikasiFuture;
+class _NotificationBellState extends State<_NotificationBell>
+    with WidgetsBindingObserver {
+  int? _unreadCount;
+  int _requestVersion = 0;
 
   @override
   void initState() {
     super.initState();
-    _notifikasiFuture = _ambilNotifikasi();
+    WidgetsBinding.instance.addObserver(this);
+    widget.refreshSignal?.addListener(_onRefreshRequested);
+    _refreshUnreadCount();
   }
 
-  Future<List> _ambilNotifikasi() async {
-    final idPengguna = UserSession.id;
-    if (idPengguna == null) return [];
+  @override
+  void didUpdateWidget(covariant _NotificationBell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_onRefreshRequested);
+      widget.refreshSignal?.addListener(_onRefreshRequested);
+    }
+  }
 
-    final response = await http.get(
-      Uri.parse('${AppTheme.apiUrl}/notifikasi/$idPengguna'),
-      headers: UserSession.authHeaders(),
-    );
-    if (response.statusCode != 200) {
-      throw Exception('Notifikasi gagal dimuat');
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.refreshSignal?.removeListener(_onRefreshRequested);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshUnreadCount();
+    }
+  }
+
+  void _onRefreshRequested() {
+    _refreshUnreadCount();
+  }
+
+  Future<void> _refreshUnreadCount() async {
+    final requestVersion = ++_requestVersion;
+    if (mounted) {
+      setState(() => _unreadCount = null);
     }
 
-    final responseData = jsonDecode(response.body) as Map<String, dynamic>;
-    final data = responseData['data'] as List<dynamic>? ?? [];
-    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+    try {
+      final response = await http.get(
+        Uri.parse('${AppTheme.apiUrl}/notifikasi/unread-count'),
+        headers: UserSession.authHeaders(),
+      );
+      if (response.statusCode != 200) {
+        throw StateError('Unread count gagal dimuat (${response.statusCode}).');
+      }
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) {
+        throw const FormatException('Respons unread count tidak valid.');
+      }
+      final responseData = Map<String, dynamic>.from(decoded);
+      final data = responseData['data'];
+      if (responseData['status'] != 'success' ||
+          data is! Map ||
+          data['unread_count'] is! int ||
+          (data['unread_count'] as int) < 0) {
+        throw const FormatException('Respons unread count tidak valid.');
+      }
+
+      if (mounted && requestVersion == _requestVersion) {
+        setState(() => _unreadCount = data['unread_count'] as int);
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Gagal memuat unread count notifikasi: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted && requestVersion == _requestVersion) {
+        setState(() => _unreadCount = null);
+      }
+    }
   }
 
   Future<void> _bukaNotifikasi() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => const NotificationsScreen(),
+        builder: (_) => NotificationsScreen(
+          onUnreadCountChanged: _refreshUnreadCount,
+        ),
       ),
     );
     if (!mounted) return;
-    setState(() {
-      _notifikasiFuture = _ambilNotifikasi();
-    });
+    await _refreshUnreadCount();
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List>(
-      future: _notifikasiFuture,
-      builder: (context, snapshot) {
-        final jumlah = snapshot.data?.length ?? 0;
-        return IconButton(
-          tooltip: 'Pembaruan laporan',
-          onPressed: _bukaNotifikasi,
-          icon: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              const Icon(Icons.notifications_none, color: Colors.white),
-              if (jumlah > 0)
-                Positioned(
-                  top: -5,
-                  right: -7,
-                  child: Container(
-                    constraints:
-                        const BoxConstraints(minWidth: 16, minHeight: 16),
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFB91C4B),
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      jumlah > 9 ? '9+' : '$jumlah',
-                      style: GoogleFonts.plusJakartaSans(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+    final jumlah = _unreadCount;
+    return IconButton(
+      tooltip: 'Pembaruan laporan',
+      onPressed: _bukaNotifikasi,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          const Icon(Icons.notifications_none, color: Colors.white),
+          if (jumlah != null && jumlah > 0)
+            Positioned(
+              top: -5,
+              right: -7,
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFB91C4B),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  jumlah > 9 ? '9+' : '$jumlah',
+                  style: GoogleFonts.plusJakartaSans(
+                    color: Colors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
-            ],
-          ),
-        );
-      },
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

@@ -53,6 +53,16 @@ class User extends Authenticatable
         return $this->hasMany(Laporan::class, 'assigned_petugas_id', 'id');
     }
 
+    public function laporans(): HasMany
+    {
+        return $this->hasMany(Laporan::class, 'id_pengguna', 'id');
+    }
+
+    public function createdInformation(): HasMany
+    {
+        return $this->hasMany(Informasi::class, 'created_by', 'id');
+    }
+
     /**
      * The attributes that should be hidden for serialization.
      *

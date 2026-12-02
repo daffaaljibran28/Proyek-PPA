@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Laporan;
 use App\Models\User;
+use App\Notifications\MobileReportNotification;
 use App\Notifications\PenugasanAwalPetugasNotification;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
@@ -286,6 +287,10 @@ class LaporanController extends Controller
 
             if (! $laporan->save()) {
                 throw new \RuntimeException('Gagal menyimpan perubahan laporan sebelum penugasan.');
+            }
+
+            if ($statusBerubah) {
+                MobileReportNotification::notifyStatusChangedForMobileReport($laporan);
             }
 
             if ($laporan->status_penanganan === 'Sedang Diproses'
