@@ -12,9 +12,9 @@ class LaporanRiwayatStatus extends Model
     protected $fillable = [
         'id_laporan',
         'status',
-        'pesan',
-        'pada',
-        'oleh',
+        'pesan_status',
+        'waktu_perubahan',
+        'dicatat_oleh',
         'metadata',
     ];
 

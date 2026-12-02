@@ -29,7 +29,15 @@ return new class extends Migration
 
         foreach (Schema::getForeignKeys('laporan') as $foreignKey) {
             if (in_array('id_pengguna', $foreignKey['columns'], true)) {
-                throw new RuntimeException('Foreign key [laporan.id_pengguna] sudah ada; periksa definisinya sebelum migration dijalankan.');
+                if (($foreignKey['name'] ?? null) === 'laporan_id_pengguna_foreign') {
+                    return;
+                }
+
+                Schema::table('laporan', function (Blueprint $table) use ($foreignKey): void {
+                    if (! empty($foreignKey['name'])) {
+                        $table->dropForeign($foreignKey['name']);
+                    }
+                });
             }
         }
 

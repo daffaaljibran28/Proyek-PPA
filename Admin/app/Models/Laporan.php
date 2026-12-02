@@ -89,9 +89,9 @@ class Laporan extends Model
             ->map(static function (LaporanRiwayatStatus $entry): array {
                 return array_merge([
                     'status' => $entry->status,
-                    'pesan' => $entry->pesan,
-                    'pada' => $entry->pada,
-                    'oleh' => $entry->oleh,
+                    'pesan' => $entry->pesan_status,
+                    'pada' => $entry->waktu_perubahan,
+                    'oleh' => $entry->dicatat_oleh,
                 ], $entry->metadata ?? []);
             })
             ->all();
@@ -136,8 +136,13 @@ class Laporan extends Model
     public function appendStatusHistory(array $entry): LaporanRiwayatStatus
     {
         $knownFields = ['status', 'pesan', 'pada', 'oleh'];
-        $historyEntry = array_intersect_key($entry, array_flip($knownFields));
-        $historyEntry['metadata'] = array_diff_key($entry, array_flip($knownFields)) ?: null;
+        $historyEntry = [
+            'status' => $entry['status'] ?? null,
+            'pesan_status' => $entry['pesan'] ?? null,
+            'waktu_perubahan' => $entry['pada'] ?? null,
+            'dicatat_oleh' => $entry['oleh'] ?? null,
+            'metadata' => array_diff_key($entry, array_flip($knownFields)) ?: null,
+        ];
 
         $history = $this->statusHistoryEntries()->create($historyEntry);
         $this->unsetRelation('statusHistoryEntries');
