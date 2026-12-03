@@ -25,6 +25,13 @@ const _accessUnavailableMessage =
     'Laporan ini sudah tidak tersedia untuk akun Anda. '
     'Silakan kembali ke daftar laporan.';
 
+const _badgeStyles = <String, (Color, Color)>{
+  'Sedang Diproses': (Color(0xFFEFF6FF), Color(0xFF2563EB)),
+  'Diproses': (Color(0xFFEEF2FF), Color(0xFF4F46E5)),
+  'Selesai': (Color(0xFFECFDF5), Color(0xFF059669)),
+  'Status Baru': (Color(0xFFFBFBFD), Color(0xFF8A8A8E)),
+};
+
 final Uint8List _imageBytes = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2cAAAAASUVORK5CYII=',
 );
@@ -58,6 +65,67 @@ void main() {
       'image/*',
     );
 
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final entry in _badgeStyles.entries) {
+    testWidgets('status badge preserves ${entry.key} with its color', (
+      tester,
+    ) async {
+      final client = MockClient((request) async {
+        if (_isReportRequest(request)) {
+          return _reportResponse(status: entry.key);
+        }
+        if (_isEvidenceRequest(request)) return _imageResponse();
+        return http.Response('{}', 404);
+      });
+      addTearDown(client.close);
+
+      await _pumpReportDetail(tester, client);
+
+      final badgeFinder = find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            widget.child is Text &&
+            (widget.child as Text).data == entry.key,
+      );
+      expect(badgeFinder, findsOneWidget);
+
+      final badge = tester.widget<Container>(badgeFinder);
+      expect((badge.decoration as BoxDecoration).color, entry.value.$1);
+      final badgeText = tester.widget<Text>(
+        find.descendant(of: badgeFinder, matching: find.byType(Text)),
+      );
+      expect(badgeText.data, entry.key);
+      expect(badgeText.style?.color, entry.value.$2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('detail shows local incident date instead of created_at', (
+    tester,
+  ) async {
+    final localIncidentDate = DateTime(2026, 11, 22, 0, 30);
+    final incidentDate = localIncidentDate.toUtc().toIso8601String();
+    final client = MockClient((request) async {
+      if (_isReportRequest(request)) {
+        return _reportResponse(
+          incidentDate: incidentDate,
+          createdAt: '2026-11-25T10:00:00Z',
+        );
+      }
+      if (_isEvidenceRequest(request)) return _imageResponse();
+      return http.Response('{}', 404);
+    });
+    addTearDown(client.close);
+
+    await _pumpReportDetail(tester, client);
+
+    expect(find.text('Tanggal kejadian'), findsOneWidget);
+    expect(find.text(_formatDate(localIncidentDate)), findsOneWidget);
+    expect(find.text('25/11/2026'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -257,7 +325,7 @@ Future<void> _pumpReportDetail(
   }
 
   for (var attempt = 0;
-      attempt < 20 && find.text(_reportNumber).evaluate().isEmpty;
+    attempt < 20 && find.text(_reportNumber).evaluate().isEmpty;
       attempt++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
@@ -292,23 +360,33 @@ Finder _evidenceImageFinder() {
   );
 }
 
-http.Response _reportResponse() {
+http.Response _reportResponse({
+  String status = 'Diproses',
+  String incidentDate = '2026-11-22',
+  String createdAt = '2026-11-22T10:00:00Z',
+}) {
   return _jsonResponse({
     'status': 'success',
     'data': {
       'id_laporan': _reportId,
       'nomor_laporan': _reportNumber,
       'kategori': 'Kategori sintetis',
-      'tanggal_kejadian': '2026-11-22',
+      'tanggal_kejadian': incidentDate,
       'lokasi_kejadian': 'Lokasi sintetis',
-      'status_penanganan': 'Diproses',
-      'created_at': '2026-11-22T10:00:00Z',
+      'status_penanganan': status,
+      'created_at': createdAt,
       'sebagai': 'Pelapor sintetis',
       'kronologi': _chronology,
       'bukti_lampiran': 'laporan/$_reportId/bukti.png',
       'riwayat_status': <Map<String, dynamic>>[],
     },
   });
+}
+
+String _formatDate(DateTime date) {
+  final day = date.day.toString().padLeft(2, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  return '$day/$month/${date.year}';
 }
 
 http.Response _imageResponse() {

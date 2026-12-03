@@ -79,7 +79,7 @@
                                 -
                             @endif
                         </td>
-                        <td class="py-4 px-2 md:px-3 text-gray-500">{{ optional($item->tanggal_kejadian)->format('d M Y') ?? '-' }}</td>
+                        <td class="py-4 px-2 md:px-3 text-gray-500">{{ optional($item->created_at)->format('d M Y') ?? '-' }}</td>
                         <td class="py-4 px-2 md:px-3 text-center">
                             @if($item->status_penanganan == 'Menunggu Verifikasi')
                                 <span class="inline-flex max-w-full justify-center rounded-full bg-amber-50 px-2 md:px-3 py-1 text-center font-bold text-amber-600">Menunggu Verifikasi</span>

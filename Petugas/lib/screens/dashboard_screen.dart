@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' show ClientException;
+import 'package:http/http.dart' show Client, ClientException;
 
 import '../app_theme.dart';
 import '../models/laporan.dart';
@@ -18,9 +18,14 @@ import 'report_detail_screen.dart';
 import 'reports_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key, required this.user});
+  const DashboardScreen({
+    super.key,
+    required this.user,
+    this.client,
+  });
 
   final PetugasUser user;
+  final Client? client;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -28,7 +33,8 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen>
     with WidgetsBindingObserver {
-  final PetugasApi _api = PetugasApi();
+  late final PetugasApi _api;
+  late final bool _ownsApiClient;
 
   AppLifecycleState? _lastAppLifecycleState;
   int _dashboardRequestVersion = 0;
@@ -46,6 +52,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void initState() {
     super.initState();
+    _ownsApiClient = widget.client == null;
+    _api = PetugasApi(client: widget.client);
     _lastAppLifecycleState = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
     _loadDashboard();
@@ -70,7 +78,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _api.close();
+    if (_ownsApiClient) _api.close();
     _unreadCountNotifier.dispose();
     super.dispose();
   }
@@ -507,7 +515,7 @@ class _DashboardHeader extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    'Sistem Pelaporan Aman · Petugas',
+                    'Sarana Pelaporan Aman · Petugas',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(

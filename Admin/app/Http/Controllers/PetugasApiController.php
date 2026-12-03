@@ -321,30 +321,42 @@ class PetugasApiController extends Controller
             }
             MobileReportNotification::notifyStatusChangedForMobileReport($report);
 
-            $period = $this->ensureActiveAssignmentPeriodForHandling(
+            $period = $this->findActiveAssignmentPeriodForHandling(
                 $report,
                 (int) $request->user()->id
             );
-            $waktuAktivitas = now();
-            $updated = DB::table('masa_penugasan_petugas')
-                ->where('id', $period->id)
-                ->where('laporan_id', $report->id_laporan)
-                ->where('petugas_id', $request->user()->id)
-                ->whereNull('waktu_akhir_penugasan')
-                ->update([
+            if ($period !== null) {
+                $waktuAktivitas = now();
+                $periodUpdates = [
                     'waktu_aktivitas_terakhir' => $waktuAktivitas,
                     'updated_at' => $waktuAktivitas,
-                ]);
+                ];
 
-            if ($updated !== 1
-                && ! DB::table('masa_penugasan_petugas')
+                if ($statusTujuan === 'Diproses' && $period->waktu_mulai_penanganan === null) {
+                    $periodUpdates['waktu_mulai_penanganan'] = $waktuAktivitas;
+                }
+
+                if ($statusTujuan === 'Selesai' && $period->waktu_akhir_penugasan === null) {
+                    $periodUpdates['waktu_akhir_penugasan'] = $waktuAktivitas;
+                }
+
+                $updated = DB::table('masa_penugasan_petugas')
                     ->where('id', $period->id)
                     ->where('laporan_id', $report->id_laporan)
                     ->where('petugas_id', $request->user()->id)
                     ->whereNull('waktu_akhir_penugasan')
-                    ->where('waktu_aktivitas_terakhir', $waktuAktivitas)
-                    ->exists()) {
-                throw new \RuntimeException('Gagal mencatat aktivitas terakhir Petugas.');
+                    ->update($periodUpdates);
+
+                if ($updated !== 1
+                    && ! DB::table('masa_penugasan_petugas')
+                        ->where('id', $period->id)
+                        ->where('laporan_id', $report->id_laporan)
+                        ->where('petugas_id', $request->user()->id)
+                        ->whereNull('waktu_akhir_penugasan')
+                        ->where('waktu_aktivitas_terakhir', $waktuAktivitas)
+                        ->exists()) {
+                    throw new \RuntimeException('Gagal mencatat aktivitas terakhir Petugas.');
+                }
             }
 
             return $report->fresh();
@@ -369,7 +381,7 @@ class PetugasApiController extends Controller
         return $query->findOrFail($id);
     }
 
-    private function ensureActiveAssignmentPeriodForHandling(Laporan $report, int $petugasId): object
+    private function findActiveAssignmentPeriodForHandling(Laporan $report, int $petugasId): ?object
     {
         $periods = DB::table('masa_penugasan_petugas')
             ->where('laporan_id', $report->id_laporan)
@@ -384,37 +396,12 @@ class PetugasApiController extends Controller
         }
 
         $period = $periods->first();
-        if ($period !== null) {
-            if ((int) $period->petugas_id !== $petugasId) {
-                throw new \RuntimeException('Masa penugasan aktif tidak sesuai dengan Petugas laporan.');
-            }
-
-            return $period;
-        }
-
-        $waktuPencatatan = now();
-        $periodId = DB::table('masa_penugasan_petugas')->insertGetId([
-            'laporan_id' => $report->id_laporan,
-            'petugas_id' => $petugasId,
-            'waktu_mulai_penugasan' => $waktuPencatatan,
-            'waktu_akhir_penugasan' => null,
-            'waktu_aktivitas_terakhir' => null,
-            'sumber_pencatatan' => 'legacy_rekonsiliasi',
-            'created_at' => $waktuPencatatan,
-            'updated_at' => $waktuPencatatan,
-        ]);
-
-        if (! $periodId) {
-            throw new \RuntimeException('Gagal merekonsiliasi masa penugasan Petugas.');
-        }
-
-        $period = DB::table('masa_penugasan_petugas')
-            ->where('id', $periodId)
-            ->lockForUpdate()
-            ->first();
-
         if ($period === null) {
-            throw new \RuntimeException('Masa penugasan Petugas tidak dapat dibaca kembali.');
+            return null;
+        }
+
+        if ((int) $period->petugas_id !== $petugasId) {
+            throw new \RuntimeException('Masa penugasan aktif tidak sesuai dengan Petugas laporan.');
         }
 
         return $period;

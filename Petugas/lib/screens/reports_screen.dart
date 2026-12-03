@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' show ClientException;
+import 'package:http/http.dart' show Client, ClientException;
 
 import '../app_theme.dart';
 import '../models/laporan.dart';
@@ -23,12 +23,14 @@ class ReportsScreen extends StatefulWidget {
     required this.unreadCountListenable,
     required this.onRefreshUnreadCount,
     this.onDashboardDataChanged,
+    this.client,
   });
 
   final PetugasUser user;
   final ValueListenable<int?> unreadCountListenable;
   final Future<void> Function() onRefreshUnreadCount;
   final VoidCallback? onDashboardDataChanged;
+  final Client? client;
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
@@ -48,7 +50,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     'Selesai': 'Selesai',
   };
 
-  final PetugasApi _api = PetugasApi();
+  late final PetugasApi _api;
+  late final bool _ownsApiClient;
   final TextEditingController _searchController = TextEditingController();
   List<Laporan> _reports = const [];
   String _selectedFilter = 'Semua';
@@ -65,6 +68,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   @override
   void initState() {
     super.initState();
+    _ownsApiClient = widget.client == null;
+    _api = PetugasApi(client: widget.client);
     _loadReports();
   }
 
@@ -73,7 +78,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     _searchDebounce?.cancel();
     _searchController.dispose();
     _requestVersion++;
-    _api.close();
+    if (_ownsApiClient) _api.close();
     super.dispose();
   }
 
@@ -585,7 +590,7 @@ class _ReportsHeader extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    'Sistem Pelaporan Aman · Petugas',
+                    'Sarana Pelaporan Aman · Petugas',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -690,7 +695,7 @@ class _ReportCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reportNumber = report.nomorLaporan?.trim();
-    final date = _formatDate(report.createdAt ?? report.tanggalKejadian);
+    final date = _formatDate(report.createdAt);
     final (backgroundColor, foregroundColor) = _statusColors(
       report.statusPenanganan,
     );
@@ -751,24 +756,22 @@ class _ReportCard extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              if (date != null) ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.calendar_today_outlined,
-                      size: 15,
-                      color: AppTheme.textGrey,
-                    ),
-                    const SizedBox(width: 7),
-                    Text(
-                      'Tanggal laporan: $date',
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: AppTheme.textGrey),
-                    ),
-                  ],
-                ),
-              ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.calendar_today_outlined,
+                    size: 15,
+                    color: AppTheme.textGrey,
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    'Tanggal laporan: $date',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: AppTheme.textGrey),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -782,23 +785,21 @@ class _ReportCard extends StatelessWidget {
 
   static (Color, Color) _statusColors(String status) {
     return switch (status) {
-      'Sedang Diproses' => (
-        AppTheme.badgeYellowBackground,
-        AppTheme.badgeYellowText,
-      ),
-      'Diproses' => (AppTheme.badgeBlueBackground, AppTheme.badgeBlueText),
-      'Selesai' => (AppTheme.badgeGreenBackground, AppTheme.badgeGreenText),
+      'Sedang Diproses' => (const Color(0xFFEFF6FF), const Color(0xFF2563EB)),
+      'Diproses' => (const Color(0xFFEEF2FF), const Color(0xFF4F46E5)),
+      'Selesai' => (const Color(0xFFECFDF5), const Color(0xFF059669)),
       _ => (AppTheme.background, AppTheme.textGrey),
     };
   }
 
-  static String? _formatDate(String? value) {
-    if (value == null || value.isEmpty) return null;
+  static String _formatDate(String? value) {
+    if (value == null || value.trim().isEmpty) return '-';
     final parsed = DateTime.tryParse(value);
-    if (parsed == null) return value;
-    final day = parsed.day.toString().padLeft(2, '0');
-    final month = parsed.month.toString().padLeft(2, '0');
-    return '$day/$month/${parsed.year}';
+    if (parsed == null) return '-';
+    final local = parsed.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    return '$day/$month/${local.year}';
   }
 }
 

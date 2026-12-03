@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Laporan;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -24,6 +25,32 @@ class AdminPetugasManagementTest extends TestCase
             ->assertSee($petugas->email)
             ->assertSee($petugas->no_id_card)
             ->assertDontSee($pengguna->email);
+    }
+
+    public function test_admin_can_view_petugas_detail_and_assigned_report_history(): void
+    {
+        $admin = $this->createUser('detail-admin@example.test', 'admin');
+        $petugas = $this->createUser('detail-petugas@example.test', 'petugas');
+        $completed = $this->createReport($petugas, 'Selesai', true);
+        $unassignedRejected = $this->createReport($petugas, 'Ditolak', false);
+
+        $this->actingAs($admin)
+            ->get(route('admin.petugas.show', $petugas->id))
+            ->assertOk()
+            ->assertSee($petugas->name)
+            ->assertSee($completed->nomor_laporan)
+            ->assertSee('Selesai')
+            ->assertDontSee($unassignedRejected->nomor_laporan);
+    }
+
+    public function test_petugas_detail_does_not_open_for_non_petugas_accounts(): void
+    {
+        $admin = $this->createUser('detail-scope-admin@example.test', 'admin');
+        $pengguna = $this->createUser('detail-non-petugas@example.test');
+
+        $this->actingAs($admin)
+            ->get(route('admin.petugas.show', $pengguna->id))
+            ->assertNotFound();
     }
 
     public function test_admin_can_create_an_active_petugas_with_a_hashed_password(): void
@@ -193,6 +220,19 @@ class AdminPetugasManagementTest extends TestCase
             'role' => $role,
             'is_active' => true,
             'password' => Hash::make('Password123!'),
+        ]);
+    }
+
+    private function createReport(User $petugas, string $status, bool $assigned): Laporan
+    {
+        $owner = $this->createUser('detail-owner-'.uniqid().'@example.test');
+
+        return Laporan::create([
+            'nomor_laporan' => 'LAP-'.uniqid(),
+            'id_pengguna' => $owner->id,
+            'kategori' => 'Kekerasan',
+            'status_penanganan' => $status,
+            'assigned_petugas_id' => $assigned ? $petugas->id : null,
         ]);
     }
 }

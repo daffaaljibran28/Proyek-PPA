@@ -42,6 +42,16 @@ void main() {
       },
     );
 
+    expect(find.text('Notifikasi'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage).assetName == 'assets/images/logo.png',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Penugasan baru'), findsOneWidget);
     expect(find.text(_reportNumber), findsOneWidget);
     expect(find.byIcon(Icons.markunread_outlined), findsOneWidget);

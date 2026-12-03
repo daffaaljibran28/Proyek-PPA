@@ -456,6 +456,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       ),
     );
   }
+
 }
 
 class _DetailHeader extends StatelessWidget {
@@ -654,15 +655,11 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (backgroundColor, foregroundColor) = switch (status) {
-      'Sedang Diproses' => (
-        AppTheme.badgeYellowBackground,
-        AppTheme.badgeYellowText,
-      ),
-      'Diproses' => (AppTheme.badgeBlueBackground, AppTheme.badgeBlueText),
-      'Selesai' => (AppTheme.badgeGreenBackground, AppTheme.badgeGreenText),
+      'Sedang Diproses' => (const Color(0xFFEFF6FF), const Color(0xFF2563EB)),
+      'Diproses' => (const Color(0xFFEEF2FF), const Color(0xFF4F46E5)),
+      'Selesai' => (const Color(0xFFECFDF5), const Color(0xFF059669)),
       _ => (AppTheme.background, AppTheme.textGrey),
     };
-    final label = status == 'Sedang Diproses' ? 'Menunggu' : status;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -671,7 +668,7 @@ class _StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
-        label,
+        status,
         style: Theme.of(context).textTheme.labelSmall
             ?.copyWith(color: foregroundColor, fontWeight: FontWeight.w700),
       ),
@@ -987,15 +984,13 @@ class _HandlingForm extends StatelessWidget {
       ),
     );
   }
-
 }
 
 class _SectionCard extends StatelessWidget {
-  const _SectionCard({required this.child, this.title, this.leading});
+  const _SectionCard({required this.child, this.title});
 
   final Widget child;
   final String? title;
-  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -1013,7 +1008,6 @@ class _SectionCard extends StatelessWidget {
           if (title != null) ...[
             Row(
               children: [
-                if (leading != null) ...[leading!, const SizedBox(width: 8)],
                 Expanded(
                   child: Text(
                     title!,

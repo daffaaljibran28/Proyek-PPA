@@ -72,6 +72,7 @@ class _AccountScreenState extends State<AccountScreen> {
       await _logout();
     }
   }
+
   Future<void> _logout() async {
     if (_isLoggingOut) return;
     setState(() => _isLoggingOut = true);
@@ -269,12 +270,13 @@ class _AccountScreenState extends State<AccountScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
+                    Material(
+                      color: Colors.white,
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFF0F0F2)),
+                        side: const BorderSide(color: Color(0xFFF0F0F2)),
                       ),
+                      clipBehavior: Clip.antiAlias,
                       child: Column(
                         children: [
                           ListTile(
@@ -707,7 +709,7 @@ class _AccountHeader extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    'Sistem Pelaporan Aman · Petugas',
+                    'Sarana Pelaporan Aman · Petugas',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(

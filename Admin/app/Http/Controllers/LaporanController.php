@@ -172,13 +172,26 @@ class LaporanController extends Controller
     {
         $laporan = Laporan::where('id_laporan', $id)->firstOrFail();
         $laporan->load('petugas:id,name,no_id_card');
+        $masaPenugasan = DB::table('masa_penugasan_petugas as masa')
+            ->join('user as petugas', 'petugas.id', '=', 'masa.petugas_id')
+            ->where('masa.laporan_id', $laporan->id_laporan)
+            ->orderBy('masa.waktu_mulai_penugasan')
+            ->orderBy('masa.id')
+            ->get([
+                'masa.id',
+                'masa.waktu_mulai_penugasan',
+                'masa.waktu_mulai_penanganan',
+                'masa.waktu_akhir_penugasan',
+                'petugas.name as petugas_name',
+                'petugas.no_id_card as petugas_no_id_card',
+            ]);
         $petugasAktif = User::query()
             ->where('role', 'petugas')
             ->where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'name', 'no_id_card']);
 
-        return view('laporan.show', compact('laporan', 'petugasAktif'));
+        return view('laporan.show', compact('laporan', 'petugasAktif', 'masaPenugasan'));
     }
 
     /**

@@ -118,6 +118,9 @@ Route::middleware(['auth', EnsureAdmin::class])->group(function () {
     Route::get('/petugas', [AdminPetugasController::class, 'index'])->name('admin.petugas.index');
     Route::get('/petugas/create', [AdminPetugasController::class, 'create'])->name('admin.petugas.create');
     Route::post('/petugas', [AdminPetugasController::class, 'store'])->name('admin.petugas.store');
+    Route::get('/petugas/{id}', [AdminPetugasController::class, 'show'])
+        ->whereNumber('id')
+        ->name('admin.petugas.show');
     Route::get('/petugas/{id}/edit', [AdminPetugasController::class, 'edit'])
         ->whereNumber('id')
         ->name('admin.petugas.edit');

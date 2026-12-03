@@ -592,15 +592,11 @@ class PetugasApiTest extends TestCase
         $period = DB::table('masa_penugasan_petugas')
             ->where('laporan_id', $report->id_laporan)
             ->first();
-        $this->assertSame(
-            1,
-            DB::table('masa_penugasan_petugas')
-                ->where('laporan_id', $report->id_laporan)
-                ->count()
-        );
-        $this->assertNotNull($period);
-        $this->assertSame('legacy_rekonsiliasi', $period->sumber_pencatatan);
-        $this->assertNotNull($period->waktu_aktivitas_terakhir);
+        $this->assertSame('Diproses', $report->status_penanganan);
+        $this->assertSame(0, DB::table('masa_penugasan_petugas')
+            ->where('laporan_id', $report->id_laporan)
+            ->count());
+        $this->assertNull($period);
 
         $this->resetAuthGuard();
         $response = $this->withToken($pelapor->createToken('flutter-app')->plainTextToken)
@@ -701,6 +697,12 @@ class PetugasApiTest extends TestCase
                 ->where('laporan_id', $report->id_laporan)
                 ->value('waktu_aktivitas_terakhir')
         );
+        $this->assertSame(
+            $newActivity->toDateTimeString(),
+            DB::table('masa_penugasan_petugas')
+                ->where('laporan_id', $report->id_laporan)
+                ->value('waktu_akhir_penugasan')
+        );
     }
 
     public function test_starting_status_transition_updates_latest_activity_time(): void
@@ -729,6 +731,85 @@ class PetugasApiTest extends TestCase
                 ->where('laporan_id', $report->id_laporan)
                 ->value('waktu_aktivitas_terakhir')
         );
+        $this->assertSame(
+            $newActivity->toDateTimeString(),
+            DB::table('masa_penugasan_petugas')
+                ->where('laporan_id', $report->id_laporan)
+                ->value('waktu_mulai_penanganan')
+        );
+    }
+
+    public function test_existing_handling_start_time_is_not_overwritten(): void
+    {
+        $petugas = $this->createUser('handling-start-preserved-petugas@example.test', 'petugas');
+        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
+        $report = $this->createReport($petugas);
+        $previousActivity = now()->subMinutes(5);
+        $this->createAssignmentPeriod($report, $petugas, $previousActivity);
+        $recordedStart = $previousActivity->copy()->subMinute();
+        DB::table('masa_penugasan_petugas')
+            ->where('laporan_id', $report->id_laporan)
+            ->update(['waktu_mulai_penanganan' => $recordedStart]);
+
+        $newActivity = $previousActivity->copy()->addMinute();
+        Carbon::setTestNow($newActivity);
+        try {
+            $this->withToken($token)->patchJson(
+                "/api/petugas/laporan/{$report->id_laporan}/penanganan",
+                ['status_penanganan' => 'Diproses']
+            )->assertOk()
+                ->assertJsonPath('data.status_penanganan', 'Diproses');
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $this->assertSame(
+            $recordedStart->toDateTimeString(),
+            DB::table('masa_penugasan_petugas')
+                ->where('laporan_id', $report->id_laporan)
+                ->value('waktu_mulai_penanganan')
+        );
+    }
+
+    public function test_existing_assignment_end_time_is_not_overwritten(): void
+    {
+        $petugas = $this->createUser('handling-end-preserved-petugas@example.test', 'petugas');
+        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
+        $report = $this->createReport($petugas, ['status_penanganan' => 'Diproses']);
+        $previousActivity = now()->subMinutes(5);
+        $recordedEnd = $previousActivity->copy()->subMinute();
+        $this->createAssignmentPeriod($report, $petugas, $previousActivity, $recordedEnd);
+
+        $this->withToken($token)->patchJson(
+            "/api/petugas/laporan/{$report->id_laporan}/penanganan",
+            ['status_penanganan' => 'Selesai']
+        )->assertOk()
+            ->assertJsonPath('data.status_penanganan', 'Selesai');
+
+        $this->assertSame(
+            $recordedEnd->toDateTimeString(),
+            DB::table('masa_penugasan_petugas')
+                ->where('laporan_id', $report->id_laporan)
+                ->value('waktu_akhir_penugasan')
+        );
+    }
+
+    public function test_legacy_completion_without_active_period_does_not_create_fake_timestamps(): void
+    {
+        $petugas = $this->createUser('handling-legacy-completion-petugas@example.test', 'petugas');
+        $token = $petugas->createToken('flutter-petugas')->plainTextToken;
+        $report = $this->createReport($petugas, ['status_penanganan' => 'Diproses']);
+
+        $this->withToken($token)->patchJson(
+            "/api/petugas/laporan/{$report->id_laporan}/penanganan",
+            ['status_penanganan' => 'Selesai']
+        )->assertOk()
+            ->assertJsonPath('data.status_penanganan', 'Selesai');
+
+        $this->assertSame('Selesai', $report->fresh()->status_penanganan);
+        $this->assertSame(0, DB::table('masa_penugasan_petugas')
+            ->where('laporan_id', $report->id_laporan)
+            ->count());
     }
 
     public function test_legacy_reporter_message_payload_is_rejected_without_updating_activity_or_history(): void
@@ -786,7 +867,7 @@ class PetugasApiTest extends TestCase
         $this->assertSame(0, DB::table('masa_penugasan_petugas')->count());
     }
 
-    public function test_cancelled_report_save_rolls_back_legacy_period_reconciliation(): void
+    public function test_cancelled_report_save_does_not_create_a_legacy_period(): void
     {
         $petugas = $this->createUser('handling-save-failure-petugas@example.test', 'petugas');
         $token = $petugas->createToken('flutter-petugas')->plainTextToken;
@@ -815,16 +896,19 @@ class PetugasApiTest extends TestCase
         $this->assertSame(0, DB::table('masa_penugasan_petugas')->count());
     }
 
-    public function test_period_recording_failure_rolls_back_handling_update(): void
+    public function test_handling_start_timestamp_failure_rolls_back_status_update(): void
     {
         $petugas = $this->createUser('handling-period-failure-petugas@example.test', 'petugas');
         $token = $petugas->createToken('flutter-petugas')->plainTextToken;
         $report = $this->createReport($petugas);
+        $previousActivity = now()->subMinutes(5);
+        $this->createAssignmentPeriod($report, $petugas, $previousActivity);
 
         DB::listen(function (QueryExecuted $query): void {
-            if (str_starts_with(strtolower($query->sql), 'insert')
-                && str_contains($query->sql, 'masa_penugasan_petugas')) {
-                throw new \RuntimeException('Simulated assignment period insert failure.');
+            $sql = strtolower(ltrim($query->sql));
+            if (str_starts_with($sql, 'update')
+                && str_contains($sql, 'masa_penugasan_petugas')) {
+                throw new \RuntimeException('Simulated handling start timestamp update failure.');
             }
         });
 
@@ -834,16 +918,27 @@ class PetugasApiTest extends TestCase
                 "/api/petugas/laporan/{$report->id_laporan}/penanganan",
                 ['status_penanganan' => 'Diproses']
             );
-            $this->fail('A failed period insert must abort the handling transaction.');
+            $this->fail('A failed handling start timestamp update must abort the status transaction.');
         } catch (\RuntimeException $exception) {
-            $this->assertSame('Simulated assignment period insert failure.', $exception->getMessage());
+            $this->assertSame(
+                'Simulated handling start timestamp update failure.',
+                $exception->getMessage()
+            );
         }
 
         $this->assertSame('Sedang Diproses', $report->fresh()->status_penanganan);
-        $this->assertSame(0, DB::table('masa_penugasan_petugas')->count());
+        $this->assertNull(DB::table('masa_penugasan_petugas')
+            ->where('laporan_id', $report->id_laporan)
+            ->value('waktu_mulai_penanganan'));
+        $this->assertSame(
+            $previousActivity->toDateTimeString(),
+            DB::table('masa_penugasan_petugas')
+                ->where('laporan_id', $report->id_laporan)
+                ->value('waktu_aktivitas_terakhir')
+        );
     }
 
-    public function test_activity_timestamp_failure_rolls_back_handling_update(): void
+    public function test_completion_timestamp_failure_rolls_back_status_update(): void
     {
         $petugas = $this->createUser('handling-activity-failure-petugas@example.test', 'petugas');
         $token = $petugas->createToken('flutter-petugas')->plainTextToken;
@@ -855,7 +950,7 @@ class PetugasApiTest extends TestCase
             $sql = strtolower(ltrim($query->sql));
             if (str_starts_with($sql, 'update')
                 && str_contains($sql, 'masa_penugasan_petugas')) {
-                throw new \RuntimeException('Simulated activity timestamp update failure.');
+                throw new \RuntimeException('Simulated completion timestamp update failure.');
             }
         });
 
@@ -865,10 +960,10 @@ class PetugasApiTest extends TestCase
                 "/api/petugas/laporan/{$report->id_laporan}/penanganan",
                 ['status_penanganan' => 'Selesai']
             );
-            $this->fail('A failed activity timestamp update must abort the handling transaction.');
+            $this->fail('A failed completion timestamp update must abort the status transaction.');
         } catch (\RuntimeException $exception) {
             $this->assertSame(
-                'Simulated activity timestamp update failure.',
+                'Simulated completion timestamp update failure.',
                 $exception->getMessage()
             );
         }
@@ -880,6 +975,9 @@ class PetugasApiTest extends TestCase
                 ->where('laporan_id', $report->id_laporan)
                 ->value('waktu_aktivitas_terakhir')
         );
+        $this->assertNull(DB::table('masa_penugasan_petugas')
+            ->where('laporan_id', $report->id_laporan)
+            ->value('waktu_akhir_penugasan'));
     }
 
     public function test_dashboard_keeps_activity_history_when_reports_are_completed_or_rejected(): void

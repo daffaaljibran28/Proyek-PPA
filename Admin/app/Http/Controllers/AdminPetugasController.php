@@ -22,6 +22,16 @@ class AdminPetugasController extends Controller
         return view('petugas.index', compact('petugas'));
     }
 
+    public function show(int $id): View
+    {
+        $petugas = User::query()
+            ->where('role', 'petugas')
+            ->findOrFail($id);
+        $laporans = $petugas->assignedReports()->latest()->paginate(10)->withQueryString();
+
+        return view('petugas.show', compact('petugas', 'laporans'));
+    }
+
     public function create(): View
     {
         return view('petugas.form', ['petugas' => new User]);

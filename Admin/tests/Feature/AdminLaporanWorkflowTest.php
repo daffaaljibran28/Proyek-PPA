@@ -508,8 +508,214 @@ class AdminLaporanWorkflowTest extends TestCase
                 ->assertDontSee('Catatan internal Petugas')
                 ->assertDontSee($adminNote)
                 ->assertDontSee($petugasNote)
-                ->assertDontSee('Pesan untuk Pelapor');
+                ->assertDontSee('Pesan untuk Pelapor')
+                ->assertSeeText('Riwayat Masa Penugasan Petugas')
+                ->assertSeeText('Belum ada riwayat masa penugasan yang tercatat.');
         }
+    }
+
+    public function test_admin_report_detail_shows_all_assignment_periods_in_order_and_keeps_completed_report_read_only(): void
+    {
+        $admin = $this->createUser('workflow-period-admin@example.test', 'admin');
+        $pelapor = $this->createUser('workflow-period-owner@example.test');
+        $petugas = $this->createUser('workflow-period-petugas@example.test', 'petugas');
+        $petugas->name = 'Petugas Riwayat';
+        $petugas->no_id_card = 'ID-HIST-001';
+        $petugas->save();
+        $petugasLain = $this->createUser('workflow-period-other-petugas@example.test', 'petugas');
+        $petugasLain->name = 'Petugas Laporan Lain';
+        $petugasLain->save();
+        $report = $this->createReport($pelapor, [
+            'status_penanganan' => 'Selesai',
+            'assigned_petugas_id' => $petugas->id,
+        ]);
+        $otherReport = $this->createReport($pelapor);
+
+        $this->createAssignmentPeriod(
+            $report,
+            $petugas,
+            '2026-11-02 10:00:00',
+            '2026-11-02 11:15:00',
+            '2026-11-03 14:30:00'
+        );
+        $this->createAssignmentPeriod(
+            $report,
+            $petugas,
+            '2026-11-01 09:00:00',
+            null,
+            null
+        );
+        $this->createAssignmentPeriod(
+            $otherReport,
+            $petugasLain,
+            '2026-10-01 08:00:00',
+            null,
+            null
+        );
+
+        $response = $this->actingAs($admin)
+            ->get(route('laporan.show', $report->id_laporan))
+            ->assertOk()
+            ->assertSeeText('Petugas Riwayat')
+            ->assertSeeInOrder(['1 Nov 2026, 09:00', '2 Nov 2026, 10:00'])
+            ->assertSeeText('2 Nov 2026, 11:15')
+            ->assertSeeText('3 Nov 2026, 14:30')
+            ->assertSeeText('Laporan sudah selesai. Data dan status dikunci dan hanya dapat dilihat.')
+            ->assertDontSee('Petugas Laporan Lain')
+            ->assertDontSeeText('Periode 1')
+            ->assertDontSeeText('Periode 2')
+            ->assertDontSee(route('laporan.update-status', $report->id_laporan))
+            ->assertDontSee('name="status_penanganan"');
+
+        $responseText = strip_tags($response->getContent());
+        $normalizedResponseText = preg_replace('/\s+/', ' ', $responseText);
+        $this->assertSame(2, substr_count($responseText, 'Belum tercatat'));
+        $this->assertSame(2, substr_count($responseText, 'Petugas Riwayat'));
+        $this->assertSame(2, substr_count($responseText, 'ID-HIST-001'));
+        $this->assertStringContainsString('ID Card: ID-HIST-001', $normalizedResponseText);
+    }
+
+    public function test_processing_statuses_do_not_repeat_period_identity_when_it_is_shown_above(): void
+    {
+        $admin = $this->createUser('workflow-processing-period-admin@example.test', 'admin');
+        $pelapor = $this->createUser('workflow-processing-period-owner@example.test');
+
+        foreach (['Sedang Diproses', 'Diproses'] as $index => $status) {
+            $petugas = $this->createUser(
+                'workflow-processing-period-petugas-'.$index.'@example.test',
+                'petugas'
+            );
+            $petugas->name = 'Petugas Proses '.$index;
+            $petugas->no_id_card = 'ID-PROSES-'.$index;
+            $petugas->save();
+            $report = $this->createReport($pelapor, [
+                'status_penanganan' => $status,
+                'assigned_petugas_id' => $petugas->id,
+            ]);
+            $this->createAssignmentPeriod(
+                $report,
+                $petugas,
+                '2026-11-05 10:00:00',
+                '2026-11-05 10:30:00',
+                null
+            );
+
+            $response = $this->actingAs($admin)
+                ->get(route('laporan.show', $report->id_laporan))
+                ->assertOk()
+                ->assertSeeText('Mulai penugasan')
+                ->assertSeeText('Mulai penanganan')
+                ->assertSeeText('Akhir penugasan')
+                ->assertSeeText('5 Nov 2026, 10:00')
+                ->assertSeeText('5 Nov 2026, 10:30')
+                ->assertSeeText('Belum tercatat')
+                ->assertDontSeeText('Periode 1')
+                ->assertDontSeeText('Periode 2');
+
+            $responseText = strip_tags($response->getContent());
+            $this->assertSame(1, substr_count($responseText, 'Petugas Proses '.$index));
+            $this->assertSame(1, substr_count($responseText, 'ID-PROSES-'.$index));
+        }
+    }
+
+    public function test_unassigned_in_progress_report_shows_identity_from_its_period(): void
+    {
+        $admin = $this->createUser('workflow-unassigned-period-admin@example.test', 'admin');
+        $pelapor = $this->createUser('workflow-unassigned-period-owner@example.test');
+        $petugas = $this->createUser(
+            'workflow-unassigned-period-petugas@example.test',
+            'petugas',
+            false
+        );
+        $petugas->name = 'Petugas Periode Lama';
+        $petugas->no_id_card = null;
+        $petugas->save();
+        $report = $this->createReport($pelapor, ['status_penanganan' => 'Sedang Diproses']);
+        $this->createAssignmentPeriod(
+            $report,
+            $petugas,
+            '2026-11-06 09:00:00',
+            null,
+            null
+        );
+
+        $response = $this->actingAs($admin)
+            ->get(route('laporan.show', $report->id_laporan))
+            ->assertOk()
+            ->assertSeeText('Petugas Periode Lama')
+            ->assertSeeText('06 Nov 2026, 09:00')
+            ->assertSeeText('Mulai penanganan')
+            ->assertSeeText('Akhir penugasan')
+            ->assertSeeText('Belum tercatat')
+            ->assertDontSeeText('Periode 1')
+            ->assertDontSeeText('Periode 2');
+
+        $responseText = strip_tags($response->getContent());
+        $normalizedResponseText = preg_replace('/\s+/', ' ', $responseText);
+        $this->assertSame(1, substr_count($responseText, 'Petugas Periode Lama'));
+        $this->assertStringContainsString('ID Card: -', $normalizedResponseText);
+        $this->assertSame(0, DB::table('laporan')
+            ->where('id_laporan', $report->id_laporan)
+            ->whereNotNull('assigned_petugas_id')
+            ->count());
+    }
+
+    public function test_rejected_report_keeps_assignment_identity_in_period_history(): void
+    {
+        $admin = $this->createUser('workflow-rejected-period-admin@example.test', 'admin');
+        $pelapor = $this->createUser('workflow-rejected-period-owner@example.test');
+        $petugas = $this->createUser('workflow-rejected-period-petugas@example.test', 'petugas');
+        $petugas->name = 'Petugas Ditolak';
+        $petugas->no_id_card = 'ID-DITOLAK';
+        $petugas->save();
+        $report = $this->createReport($pelapor, [
+            'status_penanganan' => 'Ditolak',
+            'assigned_petugas_id' => $petugas->id,
+        ]);
+        $this->createAssignmentPeriod(
+            $report,
+            $petugas,
+            '2026-11-07 08:00:00',
+            null,
+            null
+        );
+
+        $response = $this->actingAs($admin)
+            ->get(route('laporan.show', $report->id_laporan))
+            ->assertOk()
+            ->assertSeeText('ID-DITOLAK')
+            ->assertDontSeeText('Periode 1')
+            ->assertDontSeeText('Periode 2');
+
+        $responseText = strip_tags($response->getContent());
+        $normalizedResponseText = preg_replace('/\s+/', ' ', $responseText);
+        $this->assertStringContainsString('ID Card: ID-DITOLAK', $normalizedResponseText);
+        $this->assertSame(2, substr_count($responseText, 'Petugas Ditolak'));
+    }
+
+    public function test_admin_report_detail_empty_assignment_history_does_not_repeat_current_petugas_as_history(): void
+    {
+        $admin = $this->createUser('workflow-empty-period-admin@example.test', 'admin');
+        $pelapor = $this->createUser('workflow-empty-period-owner@example.test');
+        $petugas = $this->createUser('workflow-empty-period-petugas@example.test', 'petugas');
+        $petugas->name = 'Petugas Tanpa Periode';
+        $petugas->save();
+        $report = $this->createReport($pelapor, [
+            'status_penanganan' => 'Diproses',
+            'assigned_petugas_id' => $petugas->id,
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->get(route('laporan.show', $report->id_laporan))
+            ->assertOk()
+            ->assertSeeText('Belum ada riwayat masa penugasan yang tercatat.')
+            ->assertDontSeeText('Belum tercatat');
+
+        $this->assertSame(
+            1,
+            substr_count(strip_tags($response->getContent()), 'Petugas Tanpa Periode')
+        );
+        $this->assertSame(0, DB::table('masa_penugasan_petugas')->count());
     }
 
     public function test_legacy_assignment_rejects_wrong_status_existing_assignment_and_inactive_petugas(): void
@@ -673,6 +879,26 @@ class AdminLaporanWorkflowTest extends TestCase
             'id_pengguna' => $pelapor->id,
             'kategori' => 'Kekerasan',
             'status_penanganan' => 'Menunggu Verifikasi',
+        ]);
+    }
+
+    private function createAssignmentPeriod(
+        Laporan $report,
+        User $petugas,
+        string $waktuMulai,
+        ?string $waktuMulaiPenanganan,
+        ?string $waktuAkhir
+    ): void {
+        DB::table('masa_penugasan_petugas')->insert([
+            'laporan_id' => $report->id_laporan,
+            'petugas_id' => $petugas->id,
+            'waktu_mulai_penugasan' => $waktuMulai,
+            'waktu_mulai_penanganan' => $waktuMulaiPenanganan,
+            'waktu_akhir_penugasan' => $waktuAkhir,
+            'waktu_aktivitas_terakhir' => null,
+            'sumber_pencatatan' => 'normal',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     }
 

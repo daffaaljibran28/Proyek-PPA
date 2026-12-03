@@ -104,7 +104,7 @@ class BaseLayout extends StatelessWidget {
                                     ),
                                   ),
                                   Text(
-                                    'Sistem Pelaporan Aman',
+                                    'Sarana Pelaporan Aman',
                                     style: GoogleFonts.plusJakartaSans(
                                       color:
                                           Colors.white.withValues(alpha: 0.85),
