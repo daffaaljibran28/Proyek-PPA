@@ -45,6 +45,9 @@
                         </td>
                         <td class="px-4 py-4 text-center">
                             <div class="flex items-center justify-center gap-3">
+                                <a href="{{ route('admin.petugas.show', $akun->id) }}" class="font-bold text-rose-600 hover:underline">
+                                    Detail
+                                </a>
                                 <a href="{{ route('admin.petugas.edit', $akun->id) }}" class="font-bold text-rose-600 hover:underline">
                                     Edit
                                 </a>

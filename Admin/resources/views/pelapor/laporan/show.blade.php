@@ -200,22 +200,6 @@
 
             </ol>
 
-            {{-- PESAN PETUGAS --}}
-            @if (
-                $laporan->pesan_pelapor &&
-                !collect($laporan->riwayat_status ?? [])->contains(
-                    fn ($entry) => ($entry['pesan'] ?? null) === $laporan->pesan_pelapor
-                )
-            )
-                <div class="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-slate-700">
-                    <p class="font-semibold">Pesan dari petugas</p>
-
-                    <p class="mt-1">
-                        {{ $laporan->pesan_pelapor }}
-                    </p>
-                </div>
-            @endif
-
             {{-- TOMBOL EDIT --}}
             @if ($laporan->status_penanganan === 'Menunggu Verifikasi')
 

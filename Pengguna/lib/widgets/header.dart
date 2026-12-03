@@ -4,19 +4,25 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import '../theme.dart';
 import '../auth/login.dart';
+import '../screens/notifications_screen.dart';
 
 class BaseLayout extends StatelessWidget {
   final Widget child;
   final bool showBackButton;
+  final Listenable? notificationRefreshSignal;
+  final Future<void> Function()? onPullToRefresh;
 
   const BaseLayout({
     super.key,
     required this.child,
     this.showBackButton = false,
+    this.notificationRefreshSignal,
+    this.onPullToRefresh,
   });
 
   @override
   Widget build(BuildContext context) {
+    final pullToRefresh = onPullToRefresh;
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
       body: SafeArea(
@@ -98,7 +104,7 @@ class BaseLayout extends StatelessWidget {
                                     ),
                                   ),
                                   Text(
-                                    'Sistem Pelaporan Aman',
+                                    'Sarana Pelaporan Aman',
                                     style: GoogleFonts.plusJakartaSans(
                                       color:
                                           Colors.white.withValues(alpha: 0.85),
@@ -112,7 +118,9 @@ class BaseLayout extends StatelessWidget {
                           ),
                     Row(
                       children: [
-                        const _NotificationBell(),
+                        _NotificationBell(
+                          refreshSignal: notificationRefreshSignal,
+                        ),
                         const SizedBox(width: 4),
                         PopupMenuButton<String>(
                           offset: const Offset(0, 45),
@@ -209,7 +217,13 @@ class BaseLayout extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: child,
+              child: pullToRefresh == null
+                  ? child
+                  : RefreshIndicator(
+                      color: AppTheme.primaryPink,
+                      onRefresh: pullToRefresh,
+                      child: child,
+                    ),
             ),
           ],
         ),
@@ -245,445 +259,140 @@ class _BaseHeaderWaveClipper extends CustomClipper<Path> {
 }
 
 class _NotificationBell extends StatefulWidget {
-  const _NotificationBell();
+  final Listenable? refreshSignal;
+
+  const _NotificationBell({this.refreshSignal});
 
   @override
   State<_NotificationBell> createState() => _NotificationBellState();
 }
 
-class _NotificationBellState extends State<_NotificationBell> {
-  late Future<List> _notifikasiFuture;
+class _NotificationBellState extends State<_NotificationBell>
+    with WidgetsBindingObserver {
+  int? _unreadCount;
+  int _requestVersion = 0;
 
   @override
   void initState() {
     super.initState();
-    _notifikasiFuture = _ambilNotifikasi();
+    WidgetsBinding.instance.addObserver(this);
+    widget.refreshSignal?.addListener(_onRefreshRequested);
+    _refreshUnreadCount();
   }
 
-  Future<List> _ambilNotifikasi() async {
-    final idPengguna = UserSession.id;
-    if (idPengguna == null) return [];
-
-    final response = await http.get(
-      Uri.parse('${AppTheme.apiUrl}/notifikasi/$idPengguna'),
-      headers: UserSession.authHeaders(),
-    );
-    if (response.statusCode != 200) {
-      throw Exception('Notifikasi gagal dimuat');
-    }
-
-    final responseData = jsonDecode(response.body) as Map<String, dynamic>;
-    final data = responseData['data'] as List<dynamic>? ?? [];
-    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
-  }
-
-  String _pesanNotifikasi(Map<String, dynamic> item) {
-    for (final key in ['pesan_pelapor', 'pesan', 'deskripsi']) {
-      final value = item[key];
-      if (value is String &&
-          value.trim().isNotEmpty &&
-          value.trim().toLowerCase() != 'null') {
-        return value.trim();
-      }
-    }
-
-    switch (item['status_penanganan']) {
-      case 'Menunggu Verifikasi':
-        return 'Laporan Anda telah diterima dan menunggu verifikasi.';
-      case 'Sedang Diproses':
-      case 'Diproses':
-        return 'Laporan Anda sedang ditindaklanjuti oleh petugas.';
-      case 'Selesai':
-        return 'Laporan Anda telah selesai ditangani.';
-      case 'Ditolak':
-        return 'Laporan Anda ditolak. Silakan periksa detail laporan untuk informasi lebih lanjut.';
-      default:
-        return 'Status laporan Anda telah diperbarui.';
+  @override
+  void didUpdateWidget(covariant _NotificationBell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSignal != widget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_onRefreshRequested);
+      widget.refreshSignal?.addListener(_onRefreshRequested);
     }
   }
 
-  Future<void> _hapusNotifikasi(
-      int idLaporan, StateSetter setModalState) async {
-    final idPengguna = UserSession.id;
-    if (idPengguna == null) return;
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.refreshSignal?.removeListener(_onRefreshRequested);
+    super.dispose();
+  }
 
-    final konfirmasi = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          'Hapus notifikasi?',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold),
-        ),
-        content: Text(
-          'Notifikasi akan disembunyikan. Laporan tetap tersimpan.',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(
-              'Jangan hapus',
-              style: GoogleFonts.plusJakartaSans(color: AppTheme.textGrey),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              'Hapus',
-              style: GoogleFonts.plusJakartaSans(
-                color: AppTheme.primaryPink,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (konfirmasi != true || !mounted) return;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshUnreadCount();
+    }
+  }
+
+  void _onRefreshRequested() {
+    _refreshUnreadCount();
+  }
+
+  Future<void> _refreshUnreadCount() async {
+    final requestVersion = ++_requestVersion;
+    if (mounted) {
+      setState(() => _unreadCount = null);
+    }
 
     try {
-      final response = await http.delete(
-        Uri.parse('${AppTheme.apiUrl}/notifikasi/$idPengguna/$idLaporan'),
+      final response = await http.get(
+        Uri.parse('${AppTheme.apiUrl}/notifikasi/unread-count'),
         headers: UserSession.authHeaders(),
       );
-      if (!mounted) return;
       if (response.statusCode != 200) {
-        throw Exception('Notifikasi gagal dihapus');
+        throw StateError('Unread count gagal dimuat (${response.statusCode}).');
       }
 
-      setState(() {
-        _notifikasiFuture = _ambilNotifikasi();
-      });
-      setModalState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Notifikasi berhasil dihapus.',
-            style: GoogleFonts.plusJakartaSans(color: Colors.white),
-          ),
-        ),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Notifikasi gagal dihapus. Silakan coba lagi.',
-            style: GoogleFonts.plusJakartaSans(color: Colors.white),
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _hapusLaporan(int idLaporan, StateSetter setModalState) async {
-    final konfirmasi = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          'Hapus laporan?',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold),
-        ),
-        content: Text(
-          'Laporan yang masih menunggu verifikasi akan dihapus permanen beserta lampirannya. Tindakan ini tidak dapat dibatalkan.',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(
-              'Jangan hapus',
-              style: GoogleFonts.plusJakartaSans(color: AppTheme.textGrey),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              'Hapus laporan',
-              style: GoogleFonts.plusJakartaSans(
-                color: Colors.red,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (konfirmasi != true || !mounted) return;
-
-    try {
-      final response = await http.delete(
-        Uri.parse('${AppTheme.apiUrl}/laporan/$idLaporan'),
-        headers: UserSession.authHeaders(),
-      );
-      if (!mounted) return;
-      if (response.statusCode != 200) {
-        final data = jsonDecode(response.body);
-        final message =
-            data is Map<String, dynamic> ? data['message']?.toString() : null;
-        throw StateError(message ?? 'Laporan gagal dihapus.');
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) {
+        throw const FormatException('Respons unread count tidak valid.');
+      }
+      final responseData = Map<String, dynamic>.from(decoded);
+      final data = responseData['data'];
+      if (responseData['status'] != 'success' ||
+          data is! Map ||
+          data['unread_count'] is! int ||
+          (data['unread_count'] as int) < 0) {
+        throw const FormatException('Respons unread count tidak valid.');
       }
 
-      setState(() {
-        _notifikasiFuture = _ambilNotifikasi();
-      });
-      setModalState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Laporan berhasil dihapus.',
-            style: GoogleFonts.plusJakartaSans(color: Colors.white),
-          ),
-        ),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            error is StateError
-                ? error.message
-                : 'Laporan gagal dihapus. Silakan coba lagi.',
-            style: GoogleFonts.plusJakartaSans(color: Colors.white),
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
+      if (mounted && requestVersion == _requestVersion) {
+        setState(() => _unreadCount = data['unread_count'] as int);
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Gagal memuat unread count notifikasi: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted && requestVersion == _requestVersion) {
+        setState(() => _unreadCount = null);
+      }
     }
   }
 
   Future<void> _bukaNotifikasi() async {
-    setState(() {
-      _notifikasiFuture = _ambilNotifikasi();
-    });
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setModalState) => Container(
-          height: MediaQuery.of(sheetContext).size.height * 0.68,
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.notifications_active_outlined,
-                      color: AppTheme.primaryPink),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Pembaruan Laporan',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(sheetContext),
-                    icon: const Icon(Icons.close),
-                    tooltip: 'Tutup',
-                  ),
-                ],
-              ),
-              const Divider(height: 1),
-              const SizedBox(height: 12),
-              Expanded(
-                child: FutureBuilder<List>(
-                  future: _notifikasiFuture,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(
-                        child: CircularProgressIndicator(
-                          color: AppTheme.primaryPink,
-                        ),
-                      );
-                    }
-                    if (snapshot.hasError) {
-                      return Center(
-                        child: Text(
-                          'Notifikasi belum dapat dimuat. Periksa koneksi Anda.',
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            color: AppTheme.textGrey,
-                          ),
-                        ),
-                      );
-                    }
-
-                    final items = snapshot.data ?? [];
-                    if (items.isEmpty) {
-                      return Center(
-                        child: Text(
-                          'Belum ada catatan atau pembaruan dari admin.',
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            color: AppTheme.textGrey,
-                          ),
-                        ),
-                      );
-                    }
-
-                    return ListView.separated(
-                      itemCount: items.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (context, index) {
-                        final item = items[index];
-                        final updatedAt = (item['updated_at'] ?? '').toString();
-                        final waktu = updatedAt.isEmpty
-                            ? ''
-                            : updatedAt.replaceFirst('T', ' ').split('.').first;
-                        final idLaporan =
-                            int.tryParse(item['id_laporan'].toString());
-                        return Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFF7F9),
-                            border: Border.all(color: AppTheme.borderPink),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      (item['nomor_laporan'] ??
-                                              'Pembaruan laporan')
-                                          .toString(),
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.primaryPink,
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Hapus notifikasi',
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: idLaporan == null
-                                        ? null
-                                        : () => _hapusNotifikasi(
-                                              idLaporan,
-                                              setModalState,
-                                            ),
-                                    icon: const Icon(
-                                      Icons.delete_outline,
-                                      color: AppTheme.textGrey,
-                                      size: 20,
-                                    ),
-                                  ),
-                                  if (item['dapat_dihapus'] == true)
-                                    IconButton(
-                                      tooltip:
-                                          'Hapus laporan yang belum diproses',
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: idLaporan == null
-                                          ? null
-                                          : () => _hapusLaporan(
-                                                idLaporan,
-                                                setModalState,
-                                              ),
-                                      icon: const Icon(
-                                        Icons.delete_forever_outlined,
-                                        color: Colors.red,
-                                        size: 20,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Status: ${item['status_penanganan'] ?? '-'}',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.textDark,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                _pesanNotifikasi(item),
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 12,
-                                  color: AppTheme.textDark,
-                                  height: 1.4,
-                                ),
-                              ),
-                              if (waktu.isNotEmpty) ...[
-                                const SizedBox(height: 8),
-                                Text(
-                                  waktu,
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 10,
-                                    color: AppTheme.textGrey,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => NotificationsScreen(
+          onUnreadCountChanged: _refreshUnreadCount,
         ),
       ),
     );
+    if (!mounted) return;
+    await _refreshUnreadCount();
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List>(
-      future: _notifikasiFuture,
-      builder: (context, snapshot) {
-        final jumlah = snapshot.data?.length ?? 0;
-        return IconButton(
-          tooltip: 'Pembaruan laporan',
-          onPressed: _bukaNotifikasi,
-          icon: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              const Icon(Icons.notifications_none, color: Colors.white),
-              if (jumlah > 0)
-                Positioned(
-                  top: -5,
-                  right: -7,
-                  child: Container(
-                    constraints:
-                        const BoxConstraints(minWidth: 16, minHeight: 16),
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFB91C4B),
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      jumlah > 9 ? '9+' : '$jumlah',
-                      style: GoogleFonts.plusJakartaSans(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+    final jumlah = _unreadCount;
+    return IconButton(
+      tooltip: 'Pembaruan laporan',
+      onPressed: _bukaNotifikasi,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          const Icon(Icons.notifications_none, color: Colors.white),
+          if (jumlah != null && jumlah > 0)
+            Positioned(
+              top: -5,
+              right: -7,
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFB91C4B),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  jumlah > 9 ? '9+' : '$jumlah',
+                  style: GoogleFonts.plusJakartaSans(
+                    color: Colors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
-            ],
-          ),
-        );
-      },
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

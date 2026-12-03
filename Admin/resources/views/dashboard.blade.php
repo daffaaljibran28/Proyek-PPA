@@ -61,7 +61,7 @@
                 </div>
             </div>
             <h2 class="text-2xl font-extrabold text-gray-900 tracking-tight">{{ $totalLaporan ?? 0 }}</h2>
-            <p class="text-[11px] text-gray-400 mt-1">Keseluruhan data laporan</p>
+            <p class="text-[11px] text-gray-400 mt-1">Total laporan pada periode terpilih</p>
         </div>
 
         <!-- Menunggu Verifikasi -->
@@ -75,13 +75,13 @@
                 </div>
             </div>
             <h2 class="text-2xl font-extrabold text-gray-900 tracking-tight">{{ $menungguVerifikasi ?? 0 }}</h2>
-            <p class="text-[11px] text-amber-600 font-medium mt-1">Memerlukan peninjauan</p>
+            <p class="text-[11px] text-amber-600 font-medium mt-1">Menunggu pemeriksaan Admin</p>
         </div>
 
-        <!-- Terverifikasi -->
+        <!-- Sedang Diproses -->
         <div class="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs hover:border-gray-200 transition">
             <div class="flex items-center justify-between mb-3">
-                <span class="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Terverifikasi</span>
+                <span class="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">SEDANG DIPROSES</span>
                 <div class="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -89,7 +89,7 @@
                 </div>
             </div>
             <h2 class="text-2xl font-extrabold text-gray-900 tracking-tight">{{ $terverifikasi ?? 0 }}</h2>
-            <p class="text-[11px] text-blue-600 font-medium mt-1">Status database: Sedang Diproses</p>
+            <p class="text-[11px] text-blue-600 font-medium mt-1">Sudah diverifikasi dan ditugaskan kepada Petugas</p>
         </div>
 
         <!-- Diproses -->
@@ -103,7 +103,7 @@
                 </div>
             </div>
             <h2 class="text-2xl font-extrabold text-gray-900 tracking-tight">{{ $diproses ?? 0 }}</h2>
-            <p class="text-[11px] text-indigo-600 font-medium mt-1">Sedang ditindaklanjuti</p>
+            <p class="text-[11px] text-indigo-600 font-medium mt-1">Sedang ditangani Petugas</p>
         </div>
 
         <!-- Selesai -->
@@ -117,7 +117,7 @@
                 </div>
             </div>
             <h2 class="text-2xl font-extrabold text-gray-900 tracking-tight">{{ $selesai ?? 0 }}</h2>
-            <p class="text-[11px] text-emerald-600 font-medium mt-1">Selesai ditangani</p>
+            <p class="text-[11px] text-emerald-600 font-medium mt-1">Penanganan laporan telah selesai</p>
         </div>
 
         <!-- Ditolak -->
@@ -131,7 +131,7 @@
                 </div>
             </div>
             <h2 class="text-2xl font-extrabold text-gray-900 tracking-tight">{{ $ditolak ?? 0 }}</h2>
-            <p class="text-[11px] text-rose-600 font-medium mt-1">Laporan tidak valid</p>
+            <p class="text-[11px] text-rose-600 font-medium mt-1">Laporan tidak dapat diproses</p>
         </div>
     </div>
 
@@ -181,7 +181,7 @@
                             @elseif($item->status_penanganan == 'Sedang Diproses')
                                 <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/60">
                                     <span class="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
-                                    Terverifikasi
+                                    Sedang Diproses
                                 </span>
                             @elseif($item->status_penanganan == 'Diproses')
                                 <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/60">

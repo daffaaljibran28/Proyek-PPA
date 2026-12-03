@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Informasi;
 use App\Models\Laporan;
+use App\Notifications\MobileReportNotification;
 use App\Services\NomorLaporanGenerator;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
@@ -146,6 +148,7 @@ class MobileApiController extends Controller
             'pada' => now()->toIso8601String(),
             'oleh' => 'Sistem',
         ]);
+        MobileReportNotification::notifyCreatedForMobileReport($report);
 
         return response()->json([
             'status' => 'success',
@@ -220,6 +223,86 @@ class MobileApiController extends Controller
         );
     }
 
+    public function databaseNotifications(Request $request)
+    {
+        $validated = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $notifications = $this->mobileNotifications($request)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate(15, ['id', 'data', 'read_at', 'created_at'], 'page', $validated['page'] ?? 1);
+
+        $data = $notifications->getCollection()
+            ->map(static function ($notification): array {
+                $payload = $notification->data;
+                $createdAt = $notification->created_at?->toIso8601String();
+
+                return [
+                    'id' => $notification->id,
+                    'event' => $payload['event'],
+                    'report_id' => $payload['report_id'],
+                    'report_number' => $payload['report_number'],
+                    'status' => $payload['status'],
+                    'message' => $payload['message'],
+                    'read_at' => $notification->read_at?->toIso8601String(),
+                    'created_at' => $createdAt,
+                    'id_laporan' => $payload['report_id'],
+                    'nomor_laporan' => $payload['report_number'],
+                    'status_penanganan' => $payload['status'],
+                    'pesan' => $payload['message'],
+                    'updated_at' => $createdAt,
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $data,
+            'pagination' => [
+                'current_page' => $notifications->currentPage(),
+                'per_page' => $notifications->perPage(),
+                'last_page' => $notifications->lastPage(),
+                'total' => $notifications->total(),
+                'has_more' => $notifications->hasMorePages(),
+            ],
+        ]);
+    }
+
+    public function mobileUnreadNotificationCount(Request $request)
+    {
+        $count = $this->mobileNotifications($request)
+            ->whereNull('read_at')
+            ->count();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'unread_count' => $count,
+            ],
+        ]);
+    }
+
+    public function markMobileNotificationAsRead(Request $request, string $notificationId)
+    {
+        $notification = $this->mobileNotifications($request)
+            ->whereKey($notificationId)
+            ->firstOrFail();
+
+        if ($notification->read_at === null) {
+            $notification->markAsRead();
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'id' => $notification->id,
+                'read_at' => $notification->read_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
     public function notifications(Request $request, int $userId)
     {
         abort_unless($request->user()->id === $userId, 403);
@@ -232,31 +315,16 @@ class MobileApiController extends Controller
                 'id_laporan',
                 'nomor_laporan',
                 'status_penanganan',
-                'pesan_pelapor',
                 'created_at',
                 'updated_at',
             ])
             ->map(function (Laporan $laporan) {
-                $pesanPelapor = trim((string) $laporan->pesan_pelapor);
-                if ($pesanPelapor === '' || strtolower($pesanPelapor) === 'null') {
-                    $pesanRiwayat = collect($laporan->riwayat_status ?? [])
-                        ->reverse()
-                        ->first(function ($entry) {
-                            if (! is_array($entry)) {
-                                return false;
-                            }
-                            $pesan = trim((string) ($entry['pesan'] ?? ''));
-
-                            return $pesan !== '' && strtolower($pesan) !== 'null';
-                        });
-                    $pesanPelapor = trim((string) ($pesanRiwayat['pesan'] ?? ''));
-                }
-
                 $laporan->setAttribute(
                     'pesan',
-                    $pesanPelapor !== '' ? $pesanPelapor : match ($laporan->status_penanganan) {
+                    match ($laporan->status_penanganan) {
                         'Menunggu Verifikasi' => 'Laporan Anda telah diterima dan menunggu verifikasi.',
-                        'Sedang Diproses', 'Diproses' => 'Laporan Anda sedang ditindaklanjuti oleh petugas.',
+                        'Sedang Diproses' => 'Petugas sedang meninjau laporan Anda.',
+                        'Diproses' => 'Laporan Anda sedang ditindaklanjuti oleh petugas.',
                         'Selesai' => 'Laporan Anda telah selesai ditangani.',
                         'Ditolak' => 'Laporan Anda ditolak. Silakan periksa detail laporan untuk informasi lebih lanjut.',
                         default => 'Status laporan Anda telah diperbarui.',
@@ -328,6 +396,17 @@ class MobileApiController extends Controller
             ->findOrFail($id);
     }
 
+    private function mobileNotifications(Request $request): MorphMany
+    {
+        return $request->user()
+            ->notifications()
+            ->where('type', MobileReportNotification::class)
+            ->whereIn('data->event', [
+                MobileReportNotification::EVENT_CREATED,
+                MobileReportNotification::EVENT_STATUS_CHANGED,
+            ]);
+    }
+
     private function pelaporReport(Laporan $report): Laporan
     {
         $report->setAttribute(
@@ -345,6 +424,7 @@ class MobileApiController extends Controller
         return $report->makeHidden([
             'catatan_admin',
             'catatan_petugas',
+            'pesan_pelapor',
             'assigned_petugas_id',
             'notification_read_events',
         ]);

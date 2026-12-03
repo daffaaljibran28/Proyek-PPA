@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Laporan;
 use App\Models\User;
+use App\Notifications\MobileReportNotification;
+use App\Notifications\PenugasanAwalPetugasNotification;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +14,10 @@ use Illuminate\Validation\Rule;
 
 class LaporanController extends Controller
 {
+    private const ASSIGNMENT_PERIOD_NORMAL = 'normal';
+
+    private const ASSIGNMENT_PERIOD_LEGACY = 'legacy_rekonsiliasi';
+
     /**
      * Menyimpan Laporan Baru dengan Pencegahan Spam & Redundansi
      */
@@ -63,14 +69,9 @@ class LaporanController extends Controller
             'lokasi_kejadian'   => $request->lokasi_kejadian,
             'tanggal_kejadian'  => $tanggal,
             'kronologi'         => $request->kronologi,
+            'bukti_lampiran'    => $request->bukti_lampiran,
             'status_penanganan' => 'Menunggu Verifikasi',
         ]);
-
-        $paths = array_values(array_filter(array_map(
-            'trim',
-            explode(',', (string) $request->bukti_lampiran)
-        )));
-        $laporan->replaceEvidencePaths($paths);
 
         return response()->json([
             'status'  => 'success',
@@ -156,11 +157,7 @@ class LaporanController extends Controller
 
         if ($request->filled('status')) {
             $status = trim($request->status);
-            if ($status === 'Sedang Diproses') {
-                $query->whereIn('status_penanganan', ['Sedang Diproses', 'Diproses']);
-            } else {
-                $query->where('status_penanganan', $status);
-            }
+            $query->where('status_penanganan', $status);
         }
 
         $laporans = $query->with('petugas:id,name')->latest()->paginate(10)->withQueryString();
@@ -174,14 +171,27 @@ class LaporanController extends Controller
     public function show($id)
     {
         $laporan = Laporan::where('id_laporan', $id)->firstOrFail();
-        $laporan->load('petugas:id,name');
+        $laporan->load('petugas:id,name,no_id_card');
+        $masaPenugasan = DB::table('masa_penugasan_petugas as masa')
+            ->join('user as petugas', 'petugas.id', '=', 'masa.petugas_id')
+            ->where('masa.laporan_id', $laporan->id_laporan)
+            ->orderBy('masa.waktu_mulai_penugasan')
+            ->orderBy('masa.id')
+            ->get([
+                'masa.id',
+                'masa.waktu_mulai_penugasan',
+                'masa.waktu_mulai_penanganan',
+                'masa.waktu_akhir_penugasan',
+                'petugas.name as petugas_name',
+                'petugas.no_id_card as petugas_no_id_card',
+            ]);
         $petugasAktif = User::query()
             ->where('role', 'petugas')
             ->where('is_active', true)
             ->orderBy('name')
             ->get(['id', 'name', 'no_id_card']);
 
-        return view('laporan.show', compact('laporan', 'petugasAktif'));
+        return view('laporan.show', compact('laporan', 'petugasAktif', 'masaPenugasan'));
     }
 
     /**
@@ -192,7 +202,7 @@ class LaporanController extends Controller
         abort_unless($request->user()?->isAdmin(), 403);
 
         $laporan = Laporan::where('id_laporan', $id)->firstOrFail();
-        $files = $laporan->evidenceFiles()->pluck('path')->all();
+        $files = array_values(array_filter(array_map('trim', explode(',', (string) $laporan->bukti_lampiran))));
         $path = $files[$index] ?? abort(404);
 
         abort_unless(str_starts_with($path, 'laporan/' . $laporan->id_laporan . '/') && Storage::disk('local')->exists($path), 404);
@@ -214,8 +224,6 @@ class LaporanController extends Controller
                     ->where('role', 'petugas')
                     ->where('is_active', true)),
             ],
-            'catatan_admin' => ['nullable', 'string', 'max:5000'],
-            'pesan_pelapor' => ['nullable', 'string', 'max:2000'],
         ], [
             'status_penanganan.required' => 'Pilih keputusan admin terlebih dahulu.',
             'status_penanganan.in' => 'Keputusan admin tidak valid. Silakan pilih keputusan yang tersedia.',
@@ -224,8 +232,6 @@ class LaporanController extends Controller
             'assigned_petugas_id.required_if' => 'Pilih Petugas aktif terlebih dahulu untuk memproses laporan.',
             'assigned_petugas_id.integer' => 'Petugas yang dipilih tidak valid. Silakan pilih ulang.',
             'assigned_petugas_id.exists' => 'Petugas yang dipilih tidak tersedia atau sudah tidak aktif. Silakan pilih Petugas lain.',
-            'catatan_admin.max' => 'Catatan admin tidak boleh lebih dari 5.000 karakter.',
-            'pesan_pelapor.max' => 'Pesan untuk pelapor tidak boleh lebih dari 2.000 karakter.',
         ]);
 
         if (isset($validated['status_penanganan'], $validated['status'])
@@ -236,10 +242,11 @@ class LaporanController extends Controller
         }
 
         $statusBaru = $validated['status_penanganan'] ?? $validated['status'] ?? null;
-        $pesanPelapor = trim($validated['pesan_pelapor'] ?? '');
 
-        $hasil = DB::transaction(function () use ($id, $validated, $statusBaru, $pesanPelapor): string {
+        $adminId = (int) $request->user()->id;
+        $hasil = DB::transaction(function () use ($id, $validated, $statusBaru, $adminId): string {
             $laporan = Laporan::where('id_laporan', $id)->lockForUpdate()->firstOrFail();
+            $petugasPenugasanAwal = null;
 
             if ($laporan->status_penanganan === 'Selesai') {
                 return 'completed';
@@ -267,36 +274,55 @@ class LaporanController extends Controller
                         return 'assignment_exists';
                     }
 
+                    $penugasanBaru = $laporan->assigned_petugas_id === null;
                     $laporan->assigned_petugas_id = $petugas->id;
+                    if ($penugasanBaru) {
+                        $petugasPenugasanAwal = $petugas;
+                    }
                 }
 
                 $laporan->status_penanganan = $statusBaru;
             }
 
+            $riwayat = $laporan->riwayat_status ?? [];
             $statusBerubah = $statusBaru !== null && $statusBaru !== $laporan->getOriginal('status_penanganan');
-            $riwayatBaru = null;
 
-            if ($statusBerubah || $pesanPelapor !== '') {
-                $riwayatBaru = [
+            if ($statusBerubah) {
+                $riwayat[] = [
                     'status' => $laporan->status_penanganan,
-                    'pesan' => $pesanPelapor !== '' ? $pesanPelapor : null,
+                    'pesan' => null,
                     'pada' => now()->toIso8601String(),
                     'oleh' => auth()->user()->name,
                 ];
+                $laporan->riwayat_status = $riwayat;
                 $laporan->notifikasi_dihapus = false;
             }
 
-            if (array_key_exists('catatan_admin', $validated)) {
-                $laporan->catatan_admin = $validated['catatan_admin'];
+            if (! $laporan->save()) {
+                throw new \RuntimeException('Gagal menyimpan perubahan laporan sebelum penugasan.');
             }
 
-            if ($pesanPelapor !== '') {
-                $laporan->pesan_pelapor = $pesanPelapor;
+            if ($statusBerubah) {
+                MobileReportNotification::notifyStatusChangedForMobileReport($laporan);
             }
 
-            $laporan->save();
-            if ($riwayatBaru !== null) {
-                $laporan->appendStatusHistory($riwayatBaru);
+            if ($laporan->status_penanganan === 'Sedang Diproses'
+                && $laporan->assigned_petugas_id !== null) {
+                $this->ensureActiveAssignmentPeriod(
+                    (int) $laporan->id_laporan,
+                    (int) $laporan->assigned_petugas_id,
+                    $petugasPenugasanAwal === null
+                        ? self::ASSIGNMENT_PERIOD_LEGACY
+                        : self::ASSIGNMENT_PERIOD_NORMAL
+                );
+            }
+
+            if ($petugasPenugasanAwal !== null) {
+                $this->recordInitialPetugasAssignment(
+                    $laporan,
+                    $petugasPenugasanAwal,
+                    $adminId
+                );
             }
 
             return 'updated';
@@ -331,7 +357,8 @@ class LaporanController extends Controller
             ],
         ]);
 
-        $hasil = DB::transaction(function () use ($id, $validated): string {
+        $adminId = (int) $request->user()->id;
+        $hasil = DB::transaction(function () use ($id, $validated, $adminId): string {
             $laporan = Laporan::where('id_laporan', $id)->lockForUpdate()->firstOrFail();
 
             if ($laporan->status_penanganan !== 'Sedang Diproses') {
@@ -353,7 +380,16 @@ class LaporanController extends Controller
             }
 
             $laporan->assigned_petugas_id = $petugas->id;
-            $laporan->save();
+            if (! $laporan->save()) {
+                throw new \RuntimeException('Gagal menyimpan perubahan laporan sebelum penugasan.');
+            }
+
+            $this->ensureActiveAssignmentPeriod(
+                (int) $laporan->id_laporan,
+                (int) $petugas->id,
+                self::ASSIGNMENT_PERIOD_NORMAL
+            );
+            $this->recordInitialPetugasAssignment($laporan, $petugas, $adminId);
 
             return 'assigned';
         });
@@ -369,5 +405,84 @@ class LaporanController extends Controller
         return redirect()
             ->route('laporan.show', $id)
             ->with('success', 'Petugas berhasil ditetapkan tanpa mengubah status atau riwayat laporan.');
+    }
+    private function ensureActiveAssignmentPeriod(
+        int $laporanId,
+        int $petugasId,
+        string $source,
+        ?\DateTimeInterface $waktuMulai = null
+    ): int {
+        $periods = DB::table('masa_penugasan_petugas')
+            ->where('laporan_id', $laporanId)
+            ->whereNull('waktu_akhir_penugasan')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->limit(2)
+            ->get();
+
+        if ($periods->count() > 1) {
+            throw new \RuntimeException('Laporan memiliki lebih dari satu masa penugasan aktif.');
+        }
+
+        $period = $periods->first();
+        if ($period !== null) {
+            if ((int) $period->petugas_id !== $petugasId) {
+                throw new \RuntimeException('Masa penugasan aktif tidak sesuai dengan Petugas laporan.');
+            }
+
+            return (int) $period->id;
+        }
+
+        $waktuMulai = $waktuMulai ?? now();
+        $periodId = DB::table('masa_penugasan_petugas')->insertGetId([
+            'laporan_id' => $laporanId,
+            'petugas_id' => $petugasId,
+            'waktu_mulai_penugasan' => $waktuMulai,
+            'waktu_akhir_penugasan' => null,
+            'waktu_aktivitas_terakhir' => null,
+            'sumber_pencatatan' => $source,
+            'created_at' => $waktuMulai,
+            'updated_at' => $waktuMulai,
+        ]);
+
+        if (! $periodId) {
+            throw new \RuntimeException('Gagal mencatat masa penugasan Petugas.');
+        }
+
+        return (int) $periodId;
+    }
+
+    private function recordInitialPetugasAssignment(
+        Laporan $laporan,
+        User $petugas,
+        int $adminId
+    ): void {
+        $waktuPenugasan = now();
+
+        if (! DB::table('riwayat_penugasan_petugas')->insert([
+            'laporan_id' => $laporan->id_laporan,
+            'petugas_lama_id' => null,
+            'petugas_baru_id' => $petugas->id,
+            'admin_id' => $adminId,
+            'jenis_tindakan' => 'penugasan_awal',
+            'waktu_kejadian' => $waktuPenugasan,
+            'created_at' => $waktuPenugasan,
+            'updated_at' => $waktuPenugasan,
+        ])) {
+            throw new \RuntimeException('Gagal mencatat riwayat penugasan awal Petugas.');
+        }
+
+        $notification = new PenugasanAwalPetugasNotification(
+            (int) $laporan->id_laporan,
+            $laporan->nomor_laporan,
+            $waktuPenugasan->toIso8601String()
+        );
+        $notification->id = (string) \Illuminate\Support\Str::uuid();
+        $petugas->notify($notification);
+
+        if (! $notification->id
+            || ! $petugas->notifications()->whereKey($notification->id)->exists()) {
+            throw new \RuntimeException('Notifikasi penugasan Petugas tidak tersimpan.');
+        }
     }
 }

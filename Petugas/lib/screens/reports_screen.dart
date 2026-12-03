@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' show ClientException;
+import 'package:http/http.dart' show Client, ClientException;
 
 import '../app_theme.dart';
 import '../models/laporan.dart';
@@ -11,51 +12,104 @@ import '../petugas_api.dart';
 import '../petugas_session.dart';
 import '../widgets/petugas_navigation_bar.dart';
 import 'account_screen.dart';
+import 'notifications_screen.dart';
 import 'report_detail_screen.dart';
 import 'login_screen.dart';
 
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key, required this.user});
+  const ReportsScreen({
+    super.key,
+    required this.user,
+    required this.unreadCountListenable,
+    required this.onRefreshUnreadCount,
+    this.onDashboardDataChanged,
+    this.client,
+  });
 
   final PetugasUser user;
+  final ValueListenable<int?> unreadCountListenable;
+  final Future<void> Function() onRefreshUnreadCount;
+  final VoidCallback? onDashboardDataChanged;
+  final Client? client;
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
-  static const _filters = ['Semua', 'Menunggu', 'Diproses', 'Selesai'];
+  static const _pageSize = 15;
+  static const _filters = [
+    'Semua',
+    'Sedang Diproses',
+    'Diproses',
+    'Selesai',
+  ];
   static const _apiStatuses = {
-    'Menunggu': 'Sedang Diproses',
+    'Sedang Diproses': 'Sedang Diproses',
     'Diproses': 'Diproses',
     'Selesai': 'Selesai',
   };
 
-  final PetugasApi _api = PetugasApi();
+  late final PetugasApi _api;
+  late final bool _ownsApiClient;
+  final TextEditingController _searchController = TextEditingController();
   List<Laporan> _reports = const [];
   String _selectedFilter = 'Semua';
   String? _errorMessage;
+  String? _loadMoreErrorMessage;
+  Timer? _searchDebounce;
   bool _isLoading = true;
+  bool _isLoadingMore = false;
+  bool _hasMore = false;
   bool _sessionExpired = false;
+  int _currentPage = 1;
   int _requestVersion = 0;
 
   @override
   void initState() {
     super.initState();
+    _ownsApiClient = widget.client == null;
+    _api = PetugasApi(client: widget.client);
     _loadReports();
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
     _requestVersion++;
-    _api.close();
+    if (_ownsApiClient) _api.close();
     super.dispose();
   }
 
   Future<void> _selectFilter(String filter) async {
     if (_selectedFilter == filter) return;
+    _searchDebounce?.cancel();
     setState(() => _selectedFilter = filter);
     await _loadReports();
+  }
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    final requestVersion = ++_requestVersion;
+    setState(() {
+      _reports = const [];
+      _currentPage = 1;
+      _hasMore = false;
+      _isLoading = true;
+      _isLoadingMore = false;
+      _errorMessage = null;
+      _loadMoreErrorMessage = null;
+    });
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted || requestVersion != _requestVersion) return;
+      _loadReports();
+    });
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    _onSearchChanged('');
   }
 
   Future<void> _loadReports() async {
@@ -63,18 +117,70 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final requestVersion = ++_requestVersion;
 
     setState(() {
+      _reports = const [];
+      _currentPage = 1;
+      _hasMore = false;
       _isLoading = true;
+      _isLoadingMore = false;
       _errorMessage = null;
+      _loadMoreErrorMessage = null;
     });
 
+    await _fetchReports(
+      page: 1,
+      requestVersion: requestVersion,
+      append: false,
+    );
+  }
+
+  Future<void> _refreshReports() async {
+    _searchDebounce?.cancel();
+    await _loadReports();
+  }
+
+  Future<void> _loadMoreReports() async {
+    if (_sessionExpired ||
+        _isLoading ||
+        _isLoadingMore ||
+        !_hasMore) {
+      return;
+    }
+
+    final requestVersion = _requestVersion;
+    final page = _currentPage + 1;
+    setState(() {
+      _isLoadingMore = true;
+      _loadMoreErrorMessage = null;
+    });
+
+    await _fetchReports(
+      page: page,
+      requestVersion: requestVersion,
+      append: true,
+    );
+  }
+
+  Future<void> _fetchReports({
+    required int page,
+    required int requestVersion,
+    required bool append,
+  }) async {
     try {
       final apiStatus = _apiStatuses[_selectedFilter];
+      final queryParameters = <String, String>{
+        'page': '$page',
+        'per_page': '$_pageSize',
+      };
+      if (apiStatus != null) queryParameters['status'] = apiStatus;
+      final search = _searchController.text.trim();
+      if (search.isNotEmpty) queryParameters['search'] = search;
+
       final response = await _api
           .request(
             method: 'GET',
             path: '/petugas/laporan',
             token: widget.user.token,
-            queryParameters: apiStatus == null ? null : {'status': apiStatus},
+            queryParameters: queryParameters,
           )
           .timeout(const Duration(seconds: 20));
 
@@ -92,8 +198,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
       }
 
       final data = payload['data'];
-      if (payload['status'] != 'success' || data is! List) {
+      final pagination = payload['pagination'];
+      if (payload['status'] != 'success' ||
+          data is! List ||
+          pagination is! Map) {
         throw const FormatException('Respons daftar laporan tidak valid.');
+      }
+
+      final currentPage = _requiredPaginationInt(pagination, 'current_page');
+      final perPage = _requiredPaginationInt(pagination, 'per_page');
+      _requiredPaginationInt(pagination, 'last_page');
+      _requiredPaginationInt(pagination, 'total');
+      final hasMore = pagination['has_more'];
+      if (currentPage != page || perPage != _pageSize || hasMore is! bool) {
+        throw const FormatException('Metadata pagination tidak valid.');
       }
 
       final reports = data
@@ -109,32 +227,60 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
       if (requestVersion != _requestVersion || !mounted) return;
       setState(() {
-        _reports = reports;
-        _isLoading = false;
+        if (append) {
+          final combinedReports = List<Laporan>.of(_reports);
+          final reportIds = combinedReports
+              .map((report) => report.idLaporan)
+              .toSet();
+          for (final report in reports) {
+            if (reportIds.add(report.idLaporan)) {
+              combinedReports.add(report);
+            }
+          }
+          _reports = combinedReports;
+          _isLoadingMore = false;
+          _loadMoreErrorMessage = null;
+        } else {
+          _reports = reports;
+          _isLoading = false;
+        }
+        _currentPage = currentPage;
+        _hasMore = hasMore;
       });
     } on TimeoutException {
-      _setError(
+      _setRequestError(
         requestVersion,
         'Server tidak dapat dihubungi. Periksa koneksi, lalu coba lagi.',
+        append: append,
       );
     } on ClientException {
-      _setError(
+      _setRequestError(
         requestVersion,
         'Server tidak dapat dihubungi. Periksa alamat API dan koneksi.',
+        append: append,
       );
     } on _ReportsException catch (error) {
-      _setError(requestVersion, error.message);
+      _setRequestError(requestVersion, error.message, append: append);
     } on FormatException {
-      _setError(
+      _setRequestError(
         requestVersion,
         'Respons daftar laporan dari server tidak valid.',
+        append: append,
       );
     } catch (_) {
-      _setError(
+      _setRequestError(
         requestVersion,
         'Daftar laporan gagal dimuat. Silakan coba lagi.',
+        append: append,
       );
     }
+  }
+
+  int _requiredPaginationInt(Map<dynamic, dynamic> pagination, String field) {
+    final value = pagination[field];
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    throw FormatException('Metadata pagination "$field" tidak valid.');
   }
 
   Map<String, dynamic> _decodeResponse(String body) {
@@ -172,12 +318,29 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
-  void _setError(int requestVersion, String message) {
+  void _setRequestError(
+    int requestVersion,
+    String message, {
+    required bool append,
+  }) {
     if (!mounted || requestVersion != _requestVersion) return;
     setState(() {
-      _isLoading = false;
-      _errorMessage = message;
+      if (append) {
+        _isLoadingMore = false;
+        _loadMoreErrorMessage = message;
+      } else {
+        _isLoading = false;
+        _errorMessage = message;
+      }
     });
+  }
+
+  String get _emptyMessage {
+    if (_searchController.text.trim().isNotEmpty) {
+      return 'Tidak ada laporan yang cocok dengan pencarian pada filter ini.';
+    }
+    if (_selectedFilter == 'Semua') return 'Belum ada laporan.';
+    return 'Belum ada laporan dengan status $_selectedFilter.';
   }
 
   @override
@@ -187,7 +350,73 @@ class _ReportsScreenState extends State<ReportsScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const _ReportsHeader(),
+            _ReportsHeader(
+              unreadCountListenable: widget.unreadCountListenable,
+              onNotifications: () {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NotificationsScreen(
+                      user: widget.user,
+                      onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                      onOpenReport: (reportId) async {
+                        await Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            settings: const RouteSettings(
+                              name: '/petugas/laporan/detail',
+                            ),
+                            builder: (_) => ReportDetailScreen(
+                              user: widget.user,
+                              reportId: reportId,
+                              unreadCountListenable:
+                                  widget.unreadCountListenable,
+                              onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                              onDashboardDataChanged:
+                                  widget.onDashboardDataChanged,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+              child: TextField(
+                controller: _searchController,
+                onChanged: _onSearchChanged,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Cari nomor, kategori, atau lokasi laporan',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _searchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Hapus pencarian',
+                          onPressed: _clearSearch,
+                          icon: const Icon(Icons.close),
+                        ),
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppTheme.borderPink),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppTheme.borderPink),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(
+                      color: AppTheme.primaryPink,
+                      width: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+            ),
             _FilterBar(
               filters: _filters,
               selectedFilter: _selectedFilter,
@@ -196,7 +425,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Expanded(
               child: RefreshIndicator(
                 color: AppTheme.primaryPink,
-                onRefresh: _loadReports,
+                onRefresh: _refreshReports,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
@@ -213,12 +442,40 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         onRetry: _loadReports,
                       )
                     else if (_reports.isEmpty)
-                      const _EmptyState()
+                      _EmptyState(message: _emptyMessage)
                     else
                       ..._reports.map(
                         (report) => _ReportCard(
                           report: report,
                           onTap: () => _openReport(report.idLaporan),
+                        ),
+                      ),
+                    if (!_isLoading && _errorMessage == null && _hasMore)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, bottom: 12),
+                        child: Center(
+                          child: _isLoadingMore
+                              ? const CircularProgressIndicator(
+                                  color: AppTheme.primaryPink,
+                                )
+                              : _loadMoreErrorMessage != null
+                              ? Column(
+                                  children: [
+                                    Text(
+                                      _loadMoreErrorMessage!,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    OutlinedButton(
+                                      onPressed: _loadMoreReports,
+                                      child: const Text('Coba lagi'),
+                                    ),
+                                  ],
+                                )
+                              : OutlinedButton(
+                                  onPressed: _loadMoreReports,
+                                  child: const Text('Muat Lagi'),
+                                ),
                         ),
                       ),
                   ],
@@ -242,6 +499,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
       MaterialPageRoute<void>(
         builder: (_) => AccountScreen(
           user: widget.user,
+          unreadCountListenable: widget.unreadCountListenable,
+          onRefreshUnreadCount: widget.onRefreshUnreadCount,
+          onDashboardDataChanged: widget.onDashboardDataChanged,
           onDashboard: () =>
               Navigator.of(context).popUntil((route) => route.isFirst),
           onReports: () => Navigator.of(context).pop(),
@@ -254,74 +514,129 @@ class _ReportsScreenState extends State<ReportsScreen> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         settings: const RouteSettings(name: '/petugas/laporan/detail'),
-        builder: (_) =>
-            ReportDetailScreen(user: widget.user, reportId: reportId),
+        builder: (_) => ReportDetailScreen(
+          user: widget.user,
+          reportId: reportId,
+          unreadCountListenable: widget.unreadCountListenable,
+          onRefreshUnreadCount: widget.onRefreshUnreadCount,
+          onDashboardDataChanged: widget.onDashboardDataChanged,
+        ),
       ),
     );
   }
 }
 
 class _ReportsHeader extends StatelessWidget {
-  const _ReportsHeader();
+  const _ReportsHeader({
+    required this.unreadCountListenable,
+    required this.onNotifications,
+  });
+
+  final ValueListenable<int?> unreadCountListenable;
+  final VoidCallback onNotifications;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFFF719B), Color(0xFFFF3F78)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return ClipPath(
+      clipper: _ReportsHeaderWaveClipper(),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFFFF719B),
+              Color(0xFFE0245E),
+            ],
+          ),
         ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(26)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.volunteer_activism,
-              color: AppTheme.primaryPink,
-              size: 27,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'SAPA',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    height: 1.1,
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
                   ),
-                ),
-                Text(
-                  'Sistem Pelaporan Aman · Petugas',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Colors.white.withAlpha(225)),
-                ),
-              ],
+                ],
+              ),
+              child: Image.asset(
+                'assets/images/logo.png',
+                fit: BoxFit.contain,
+              ),
             ),
-          ),
-          const Icon(
-            Icons.account_circle_outlined,
-            color: Colors.white,
-            size: 30,
-          ),
-        ],
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'SAPA',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                  Text(
+                    'Sarana Pelaporan Aman · Petugas',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 9,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            UnreadCountBell(
+              unreadCountListenable: unreadCountListenable,
+              onPressed: onNotifications,
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _ReportsHeaderWaveClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    path.lineTo(0, size.height - 16);
+    path.quadraticBezierTo(
+      size.width * 0.25,
+      size.height + 4,
+      size.width * 0.5,
+      size.height - 10,
+    );
+    path.quadraticBezierTo(
+      size.width * 0.75,
+      size.height - 24,
+      size.width,
+      size.height - 10,
+    );
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(CustomClipper<Path> oldClipper) => false;
 }
 
 class _FilterBar extends StatelessWidget {
@@ -380,7 +695,7 @@ class _ReportCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reportNumber = report.nomorLaporan?.trim();
-    final date = _formatDate(report.createdAt ?? report.tanggalKejadian);
+    final date = _formatDate(report.createdAt);
     final (backgroundColor, foregroundColor) = _statusColors(
       report.statusPenanganan,
     );
@@ -441,24 +756,22 @@ class _ReportCard extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              if (date != null) ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.calendar_today_outlined,
-                      size: 15,
-                      color: AppTheme.textGrey,
-                    ),
-                    const SizedBox(width: 7),
-                    Text(
-                      'Tanggal laporan: $date',
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: AppTheme.textGrey),
-                    ),
-                  ],
-                ),
-              ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.calendar_today_outlined,
+                    size: 15,
+                    color: AppTheme.textGrey,
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    'Tanggal laporan: $date',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: AppTheme.textGrey),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -467,28 +780,26 @@ class _ReportCard extends StatelessWidget {
   }
 
   static String _statusLabel(String status) {
-    return status == 'Sedang Diproses' ? 'Menunggu' : status;
+    return status;
   }
 
   static (Color, Color) _statusColors(String status) {
     return switch (status) {
-      'Sedang Diproses' => (
-        AppTheme.badgeYellowBackground,
-        AppTheme.badgeYellowText,
-      ),
-      'Diproses' => (AppTheme.badgeBlueBackground, AppTheme.badgeBlueText),
-      'Selesai' => (AppTheme.badgeGreenBackground, AppTheme.badgeGreenText),
+      'Sedang Diproses' => (const Color(0xFFEFF6FF), const Color(0xFF2563EB)),
+      'Diproses' => (const Color(0xFFEEF2FF), const Color(0xFF4F46E5)),
+      'Selesai' => (const Color(0xFFECFDF5), const Color(0xFF059669)),
       _ => (AppTheme.background, AppTheme.textGrey),
     };
   }
 
-  static String? _formatDate(String? value) {
-    if (value == null || value.isEmpty) return null;
+  static String _formatDate(String? value) {
+    if (value == null || value.trim().isEmpty) return '-';
     final parsed = DateTime.tryParse(value);
-    if (parsed == null) return value;
-    final day = parsed.day.toString().padLeft(2, '0');
-    final month = parsed.month.toString().padLeft(2, '0');
-    return '$day/$month/${parsed.year}';
+    if (parsed == null) return '-';
+    final local = parsed.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    return '$day/$month/${local.year}';
   }
 }
 
@@ -504,17 +815,19 @@ class _ListState extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  const _EmptyState({required this.message});
+
+  final String message;
 
   @override
   Widget build(BuildContext context) {
-    return const _ListState(
+    return _ListState(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.inbox_outlined, color: AppTheme.textGrey, size: 50),
-          SizedBox(height: 12),
-          Text('Belum ada laporan pada filter ini.'),
+          const Icon(Icons.inbox_outlined, color: AppTheme.textGrey, size: 50),
+          const SizedBox(height: 12),
+          Text(message),
         ],
       ),
     );

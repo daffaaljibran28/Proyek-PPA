@@ -54,7 +54,7 @@ class ChatService
         $pengguna = $this->penggunaFor($report);
         $petugas = $this->petugasFor($report);
         $viewerRole = strtolower((string) $viewer->role);
-        $counterpart = in_array($viewerRole, [self::ROLE_PETUGAS, 'admin'], true) ? $pengguna : $petugas;
+        $counterpart = $viewerRole === self::ROLE_PETUGAS ? $pengguna : $petugas;
 
         return [
             'chat_id' => (string) $report->id_laporan,

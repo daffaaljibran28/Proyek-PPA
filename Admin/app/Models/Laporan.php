@@ -7,12 +7,19 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use JsonException;
 
 class Laporan extends Model
 {
     use HasFactory;
+
+    private const LEGACY_HISTORY_FIELDS = [
+        'catatan_admin',
+        'catatan_petugas',
+        'pesan_pelapor',
+    ];
 
     protected $appends = ['bukti_lampiran', 'riwayat_status'];
 
@@ -65,18 +72,7 @@ class Laporan extends Model
 
     public function setBuktiLampiranAttribute(mixed $value): void
     {
-        if (is_array($value)) {
-            $paths = $value;
-        } elseif (is_string($value) && trim($value) !== '') {
-            $paths = explode(',', $value);
-        } else {
-            $paths = [];
-        }
-
-        $this->pendingEvidencePaths = array_values(array_filter(
-            array_map(static fn ($path): string => trim((string) $path), $paths),
-            static fn (string $path): bool => $path !== ''
-        ));
+        $this->pendingEvidencePaths = $this->normalizeEvidencePaths($value);
     }
 
     public function getRiwayatStatusAttribute(mixed $value = null): array
@@ -87,12 +83,30 @@ class Laporan extends Model
 
         return $this->statusHistoryEntries
             ->map(static function (LaporanRiwayatStatus $entry): array {
+                $metadata = array_diff_key(
+                    $entry->metadata ?? [],
+                    array_flip(array_merge(
+                        self::LEGACY_HISTORY_FIELDS,
+                        [
+                            'status',
+                            'pesan',
+                            'pada',
+                            'oleh',
+                            'pesan_status',
+                            'waktu_perubahan',
+                            'dicatat_oleh',
+                            'metadata',
+                        ]
+                    ))
+                );
+                $metadata = self::withoutLegacyHistoryFields($metadata);
+
                 return array_merge([
                     'status' => $entry->status,
                     'pesan' => $entry->pesan_status,
                     'pada' => $entry->waktu_perubahan,
                     'oleh' => $entry->dicatat_oleh,
-                ], $entry->metadata ?? []);
+                ], $metadata);
             })
             ->all();
     }
@@ -107,11 +121,21 @@ class Laporan extends Model
             }
         }
 
-        if ($value !== null && ! is_array($value)) {
-            throw new InvalidArgumentException('Riwayat status harus berupa array.');
+        if ($value === null) {
+            $value = [];
         }
 
-        $this->pendingStatusHistory = array_values($value ?? []);
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw new InvalidArgumentException('Riwayat status harus berupa daftar entri.');
+        }
+
+        $this->pendingStatusHistory = array_map(function ($entry): array {
+            if (! is_array($entry)) {
+                throw new InvalidArgumentException('Setiap entri riwayat status harus berupa array.');
+            }
+
+            return self::withoutLegacyHistoryFields($entry);
+        }, $value);
     }
 
     public function addEvidencePath(string $path): LaporanBukti
@@ -124,30 +148,102 @@ class Laporan extends Model
 
     public function replaceEvidencePaths(array $paths): void
     {
-        $this->evidenceFiles()->delete();
+        $paths = $this->normalizeEvidencePaths($paths);
 
-        foreach ($paths as $path) {
-            $this->evidenceFiles()->create(['path' => $path]);
-        }
+        DB::transaction(function () use ($paths): void {
+            $this->evidenceFiles()->delete();
+
+            foreach ($paths as $path) {
+                $this->evidenceFiles()->create(['path' => $path]);
+            }
+        });
 
         $this->unsetRelation('evidenceFiles');
     }
 
     public function appendStatusHistory(array $entry): LaporanRiwayatStatus
     {
+        $entry = self::withoutLegacyHistoryFields($entry);
         $knownFields = ['status', 'pesan', 'pada', 'oleh'];
-        $historyEntry = [
-            'status' => $entry['status'] ?? null,
-            'pesan_status' => $entry['pesan'] ?? null,
-            'waktu_perubahan' => $entry['pada'] ?? null,
-            'dicatat_oleh' => $entry['oleh'] ?? null,
-            'metadata' => array_diff_key($entry, array_flip($knownFields)) ?: null,
-        ];
+        $metadataFields = array_merge(
+            self::LEGACY_HISTORY_FIELDS,
+            $knownFields,
+            ['pesan_status', 'waktu_perubahan', 'dicatat_oleh', 'metadata']
+        );
+        if (array_key_exists('metadata', $entry)
+            && $entry['metadata'] !== null
+            && ! is_array($entry['metadata'])) {
+            throw new InvalidArgumentException('Metadata riwayat status harus berupa array.');
+        }
+
+        $historyEntry = array_intersect_key($entry, array_flip(['status']));
+        foreach ([
+            'pesan' => 'pesan_status',
+            'pada' => 'waktu_perubahan',
+            'oleh' => 'dicatat_oleh',
+        ] as $inputField => $column) {
+            if (array_key_exists($inputField, $entry)) {
+                $historyEntry[$column] = $entry[$inputField];
+            }
+        }
+        $historyEntry['metadata'] = array_diff_key($entry, array_flip($metadataFields)) ?: null;
+
+        if (is_array($entry['metadata'] ?? null)) {
+            $historyEntry['metadata'] = array_merge(
+                $entry['metadata'],
+                $historyEntry['metadata'] ?? []
+            );
+            $historyEntry['metadata'] = array_diff_key(
+                $historyEntry['metadata'],
+                array_flip($metadataFields)
+            );
+            $historyEntry['metadata'] = self::withoutLegacyHistoryFields($historyEntry['metadata']);
+            $historyEntry['metadata'] = $historyEntry['metadata'] ?: null;
+        }
 
         $history = $this->statusHistoryEntries()->create($historyEntry);
         $this->unsetRelation('statusHistoryEntries');
 
         return $history;
+    }
+
+    private function normalizeEvidencePaths(mixed $value): array
+    {
+        if ($value === null || (is_string($value) && trim($value) === '')) {
+            return [];
+        }
+
+        $paths = is_string($value) ? explode(',', $value) : $value;
+        if (! is_array($paths)) {
+            throw new InvalidArgumentException('Bukti laporan harus berupa daftar path.');
+        }
+
+        $normalized = [];
+        foreach ($paths as $path) {
+            if (! is_string($path)) {
+                throw new InvalidArgumentException('Setiap bukti laporan harus berupa path string.');
+            }
+
+            $path = trim($path);
+            if ($path !== '') {
+                $normalized[] = $path;
+            }
+        }
+
+        return array_values($normalized);
+    }
+
+    private static function withoutLegacyHistoryFields(array $entry): array
+    {
+        foreach ($entry as $key => $value) {
+            if (in_array($key, self::LEGACY_HISTORY_FIELDS, true)) {
+                unset($entry[$key]);
+            } elseif (is_array($value)) {
+                $entry[$key] = self::withoutLegacyHistoryFields($value);
+            }
+        }
+
+        return $entry;
     }
 
     private function syncPendingEvidencePaths(): void
@@ -157,8 +253,8 @@ class Laporan extends Model
         }
 
         $paths = $this->pendingEvidencePaths;
-        $this->pendingEvidencePaths = null;
         $this->replaceEvidencePaths($paths);
+        $this->pendingEvidencePaths = null;
     }
 
     private function syncPendingStatusHistory(): void
@@ -168,17 +264,16 @@ class Laporan extends Model
         }
 
         $entries = $this->pendingStatusHistory;
-        $this->pendingStatusHistory = null;
-        $this->statusHistoryEntries()->delete();
 
-        foreach ($entries as $entry) {
-            if (! is_array($entry)) {
-                throw new InvalidArgumentException('Setiap entri riwayat status harus berupa array.');
+        DB::transaction(function () use ($entries): void {
+            $this->statusHistoryEntries()->delete();
+
+            foreach ($entries as $entry) {
+                $this->appendStatusHistory($entry);
             }
+        });
 
-            $this->appendStatusHistory($entry);
-        }
-
+        $this->pendingStatusHistory = null;
         $this->unsetRelation('statusHistoryEntries');
     }
 

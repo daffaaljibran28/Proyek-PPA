@@ -19,13 +19,13 @@ void main() {
     expect(loginButton.top - passwordField.bottom, greaterThanOrEqualTo(16));
   });
 
-  testWidgets('login page uses the pale pink background', (tester) async {
+  testWidgets('login page uses the white background', (tester) async {
     await tester.pumpWidget(
       MaterialApp(theme: AppTheme.lightTheme, home: const LoginScreen()),
     );
 
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
-    expect(scaffold.backgroundColor, const Color(0xFFFFF1F4));
+    expect(scaffold.backgroundColor, Colors.white);
   });
 
   testWidgets('forgot password pill appears above the login button', (

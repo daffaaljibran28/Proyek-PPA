@@ -155,26 +155,27 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   InputDecoration _inputDecoration({
-    required String label,
+    required String hintText,
     required IconData icon,
     Widget? suffixIcon,
   }) {
     return InputDecoration(
-      labelText: label,
-      prefixIcon: Icon(icon, color: AppTheme.primaryPink),
+      hintText: hintText,
+      hintStyle: const TextStyle(fontSize: 9, color: AppTheme.textGrey),
+      prefixIcon: Icon(icon, color: AppTheme.primaryPink, size: 18),
       suffixIcon: suffixIcon,
       filled: true,
       fillColor: Colors.white,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(6),
         borderSide: const BorderSide(color: AppTheme.borderPink),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(6),
         borderSide: const BorderSide(color: AppTheme.borderPink),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(6),
         borderSide: const BorderSide(color: AppTheme.primaryPink, width: 1.5),
       ),
     );
@@ -183,191 +184,260 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFFF1F4),
+      backgroundColor: Colors.white,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                children: [
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(24, 36, 24, 30),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [Color(0xFFFF719B), Color(0xFFFF3F78)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.all(Radius.circular(28)),
-                    ),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 76,
-                          height: 76,
-                          decoration: const BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.volunteer_activism,
-                            color: AppTheme.primaryPink,
-                            size: 40,
+        child: SingleChildScrollView(
+          child: Column(
+            children: [
+              SizedBox(
+                height: 175,
+                width: double.infinity,
+                child: Stack(
+                  children: [
+                    ClipPath(
+                      clipper: _LoginHeaderClipper(),
+                      child: Container(
+                        height: 140,
+                        width: double.infinity,
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Color(0xFFFF719B),
+                              Color(0xFFFF3F78),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 16),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: Container(
+                          width: 68,
+                          height: 68,
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.pink.withValues(alpha: 0.2),
+                                blurRadius: 10,
+                                offset: const Offset(0, 5),
+                              ),
+                            ],
+                          ),
+                          child: Image.asset(
+                            'assets/images/logo.png',
+                            fit: BoxFit.contain,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(30, 16, 30, 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                         Text(
-                          'SAPA',
-                          style: Theme.of(context).textTheme.headlineSmall
+                          'Masuk ke Akun Petugas',
+                          style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(
-                                color: Colors.white,
+                                color: AppTheme.primaryPink,
+                                fontSize: 19,
                                 fontWeight: FontWeight.w800,
                               ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 5),
                         Text(
-                          'Sistem Pelaporan Aman · Petugas',
-                          textAlign: TextAlign.center,
+                          'Gunakan akun Petugas yang diberikan Admin.',
                           style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: Colors.white.withAlpha(220)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Masuk ke Akun Petugas',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        color: AppTheme.primaryPink,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Gunakan akun Petugas yang diberikan Admin.',
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: AppTheme.textGrey),
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  Form(
-                    key: _formKey,
-                    child: Column(
-                      children: [
-                        TextFormField(
-                          controller: _emailController,
-                          keyboardType: TextInputType.emailAddress,
-                          textInputAction: TextInputAction.next,
-                          autocorrect: false,
-                          autofillHints: const [AutofillHints.email],
-                          validator: _validateEmail,
-                          decoration: _inputDecoration(
-                            label: 'Email',
-                            icon: Icons.email_outlined,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: _passwordController,
-                          obscureText: _obscurePassword,
-                          textInputAction: TextInputAction.done,
-                          autofillHints: const [AutofillHints.password],
-                          validator: _validatePassword,
-                          onFieldSubmitted: (_) => _login(),
-                          decoration: _inputDecoration(
-                            label: 'Password',
-                            icon: Icons.lock_outline,
-                            suffixIcon: IconButton(
-                              tooltip: _obscurePassword
-                                  ? 'Tampilkan password'
-                                  : 'Sembunyikan password',
-                              onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword,
-                              ),
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility_outlined
-                                    : Icons.visibility_off_outlined,
+                              ?.copyWith(
                                 color: AppTheme.headerPink,
+                                fontSize: 11,
                               ),
-                            ),
-                          ),
                         ),
-                        const SizedBox(height: 16),
-                        TextButton(
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => ForgotPasswordScreen(
-                                  service: ForgotPasswordService(
-                                    baseUrl: AppTheme.apiBaseUrl,
-                                  ),
-                                  loginBuilder: (_) => const LoginScreen(),
+                        const SizedBox(height: 22),
+                        Form(
+                          key: _formKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'Email',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: AppTheme.primaryPink,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
+                              const SizedBox(height: 6),
+                              TextFormField(
+                                controller: _emailController,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autocorrect: false,
+                                autofillHints: const [AutofillHints.email],
+                                validator: _validateEmail,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(fontSize: 12),
+                                decoration: _inputDecoration(
+                                  hintText: 'contoh@email.com',
+                                  icon: Icons.email_outlined,
                                 ),
                               ),
-                            );
-                          },
-                          style: TextButton.styleFrom(
-                            foregroundColor: AppTheme.primaryPink,
-                            backgroundColor: const Color(0xFFFFE1E9),
-                            minimumSize: const Size(0, 40),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 22,
-                              vertical: 10,
-                            ),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(24),
-                            ),
-                            textStyle: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          child: const Text('Lupa Password?'),
-                        ),
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 52,
-                          child: FilledButton(
-                            onPressed: _isLoading ? null : _login,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppTheme.primaryPink,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            child: _isLoading
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: Colors.white,
+                              const SizedBox(height: 13),
+                              Text(
+                                'Password',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: AppTheme.primaryPink,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
                                     ),
-                                  )
-                                : const Text('Masuk'),
+                              ),
+                              const SizedBox(height: 6),
+                              TextFormField(
+                                controller: _passwordController,
+                                obscureText: _obscurePassword,
+                                textInputAction: TextInputAction.done,
+                                autofillHints: const [AutofillHints.password],
+                                validator: _validatePassword,
+                                onFieldSubmitted: (_) => _login(),
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(fontSize: 12),
+                                decoration: _inputDecoration(
+                                  hintText: 'Masukkan password',
+                                  icon: Icons.lock_outline,
+                                  suffixIcon: IconButton(
+                                    tooltip: _obscurePassword
+                                        ? 'Tampilkan password'
+                                        : 'Sembunyikan password',
+                                    onPressed: () => setState(
+                                      () => _obscurePassword =
+                                          !_obscurePassword,
+                                    ),
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                      color: AppTheme.headerPink,
+                                      size: 17,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 15),
+                              Align(
+                                alignment: Alignment.center,
+                                child: TextButton(
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => ForgotPasswordScreen(
+                                          service: ForgotPasswordService(
+                                            baseUrl: AppTheme.apiBaseUrl,
+                                          ),
+                                          loginBuilder: (_) =>
+                                              const LoginScreen(),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: AppTheme.primaryPink,
+                                    backgroundColor:
+                                        const Color(0xFFFFF1F4),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 18,
+                                      vertical: 8,
+                                    ),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    textStyle: const TextStyle(fontSize: 9),
+                                  ),
+                                  child: const Text('Lupa Password?'),
+                                ),
+                              ),
+                              const SizedBox(height: 15),
+                              SizedBox(
+                                width: double.infinity,
+                                height: 43,
+                                child: FilledButton(
+                                  onPressed: _isLoading ? null : _login,
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AppTheme.primaryPink,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    textStyle: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  child: _isLoading
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Text('Masuk'),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+class _LoginHeaderClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    path.lineTo(0, size.height - 25);
+    path.quadraticBezierTo(
+      size.width * 0.25,
+      size.height + 15,
+      size.width * 0.5,
+      size.height - 5,
+    );
+    path.quadraticBezierTo(
+      size.width * 0.75,
+      size.height - 25,
+      size.width,
+      size.height - 5,
+    );
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(CustomClipper<Path> oldClipper) => false;
 }

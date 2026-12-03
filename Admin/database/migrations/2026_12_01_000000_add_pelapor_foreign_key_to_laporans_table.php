@@ -29,15 +29,7 @@ return new class extends Migration
 
         foreach (Schema::getForeignKeys('laporan') as $foreignKey) {
             if (in_array('id_pengguna', $foreignKey['columns'], true)) {
-                if (($foreignKey['name'] ?? null) === 'laporan_id_pengguna_foreign') {
-                    return;
-                }
-
-                Schema::table('laporan', function (Blueprint $table) use ($foreignKey): void {
-                    if (! empty($foreignKey['name'])) {
-                        $table->dropForeign($foreignKey['name']);
-                    }
-                });
+                throw new RuntimeException('Foreign key [laporan.id_pengguna] sudah ada; periksa definisinya sebelum migration dijalankan.');
             }
         }
 
@@ -52,8 +44,20 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (! Schema::hasColumn('laporan', 'id_pengguna')) {
+            return;
+        }
+
+        foreach (Schema::getForeignKeys('laporan') as $foreignKey) {
+            if (($foreignKey['name'] ?? null) === 'laporan_id_pengguna_foreign') {
+                Schema::table('laporan', function (Blueprint $table): void {
+                    $table->dropForeign('laporan_id_pengguna_foreign');
+                });
+                break;
+            }
+        }
+
         Schema::table('laporan', function (Blueprint $table): void {
-            $table->dropForeign('laporan_id_pengguna_foreign');
             $table->unsignedBigInteger('id_pengguna')->nullable()->default(1)->change();
         });
     }

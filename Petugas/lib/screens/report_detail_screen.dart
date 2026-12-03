@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' show Client, ClientException;
 import 'package:google_fonts/google_fonts.dart';
-import 'package:http/http.dart' show ClientException;
 
 import '../app_theme.dart';
 import '../models/laporan.dart';
@@ -15,51 +16,59 @@ import '../widgets/petugas_navigation_bar.dart';
 import 'account_screen.dart';
 import 'chat_screen.dart';
 import 'login_screen.dart';
+import 'notifications_screen.dart';
 
 class ReportDetailScreen extends StatefulWidget {
   const ReportDetailScreen({
     super.key,
     required this.user,
     required this.reportId,
+    required this.unreadCountListenable,
+    required this.onRefreshUnreadCount,
+    this.onDashboardDataChanged,
+    this.client,
   });
 
   final PetugasUser user;
   final int reportId;
+  final ValueListenable<int?> unreadCountListenable;
+  final Future<void> Function() onRefreshUnreadCount;
+  final VoidCallback? onDashboardDataChanged;
+  final Client? client;
 
   @override
   State<ReportDetailScreen> createState() => _ReportDetailScreenState();
 }
 
 class _ReportDetailScreenState extends State<ReportDetailScreen> {
-  final PetugasApi _api = PetugasApi();
-  final TextEditingController _internalNoteController = TextEditingController();
-  final TextEditingController _reporterMessageController =
-      TextEditingController();
-
+  late final PetugasApi _api;
+  late final bool _ownsApiClient;
   Laporan? _report;
   String? _errorMessage;
   bool _isLoading = true;
   bool _isSaving = false;
   bool _sessionExpired = false;
+  bool _accessUnavailable = false;
   int _loadVersion = 0;
+  int _evidenceVersion = 0;
 
   @override
   void initState() {
     super.initState();
+    _ownsApiClient = widget.client == null;
+    _api = PetugasApi(client: widget.client);
     _loadDetail();
   }
 
   @override
   void dispose() {
     _loadVersion++;
-    _internalNoteController.dispose();
-    _reporterMessageController.dispose();
-    _api.close();
+    if (_ownsApiClient) _api.close();
     super.dispose();
   }
 
   Future<void> _loadDetail({bool showLoading = true}) async {
-    if (_sessionExpired) return;
+    if (_sessionExpired || _accessUnavailable) return;
     final loadVersion = ++_loadVersion;
     if (showLoading && mounted) {
       setState(() {
@@ -80,6 +89,10 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       if (!mounted || loadVersion != _loadVersion) return;
       if (response.statusCode == 401) {
         await _handleUnauthorized();
+        return;
+      }
+      if (response.statusCode == 403 || response.statusCode == 404) {
+        _markAccessUnavailable();
         return;
       }
 
@@ -120,6 +133,8 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
   }
 
   Future<Uint8List?> _loadEvidence(int index) async {
+    if (_accessUnavailable) return null;
+    final evidenceVersion = _evidenceVersion;
     final response = await _api
         .request(
           method: 'GET',
@@ -129,8 +144,17 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         )
         .timeout(const Duration(seconds: 20));
 
+    if (!mounted ||
+        _accessUnavailable ||
+        evidenceVersion != _evidenceVersion) {
+      return null;
+    }
     if (response.statusCode == 401) {
       await _handleUnauthorized();
+      return null;
+    }
+    if (response.statusCode == 403 || response.statusCode == 404) {
+      _markAccessUnavailable();
       return null;
     }
     if (response.statusCode != 200) {
@@ -142,31 +166,18 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       throw const _DetailException('Bukti laporan tidak tersedia.');
     }
 
+    if (!mounted ||
+        _accessUnavailable ||
+        evidenceVersion != _evidenceVersion) {
+      return null;
+    }
     return response.bodyBytes;
   }
 
-  Future<void> _saveHandling({String? targetStatus}) async {
+  Future<void> _saveHandling({required String targetStatus}) async {
     if (_isSaving || _sessionExpired) return;
 
-    final internalNote = _internalNoteController.text.trim();
-    final reporterMessage = _reporterMessageController.text.trim();
-    if (targetStatus == null &&
-        internalNote.isEmpty &&
-        reporterMessage.isEmpty) {
-      _showMessage('Isi catatan internal atau pesan untuk Pelapor.');
-      return;
-    }
-
-    final body = <String, String>{};
-    if (targetStatus != null) {
-      body['status_penanganan'] = targetStatus;
-    }
-    if (internalNote.isNotEmpty) {
-      body['catatan_petugas'] = internalNote;
-    }
-    if (reporterMessage.isNotEmpty) {
-      body['pesan_pelapor'] = reporterMessage;
-    }
+    final body = <String, String>{'status_penanganan': targetStatus};
 
     setState(() => _isSaving = true);
     try {
@@ -183,13 +194,16 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         await _handleUnauthorized();
         return;
       }
+      if (response.statusCode == 403 || response.statusCode == 404) {
+        _markAccessUnavailable();
+        return;
+      }
       if (response.statusCode != 200) {
         final payload = _decodeResponse(response.body);
         throw _DetailException(_responseMessage(response.statusCode, payload));
       }
 
-      _internalNoteController.clear();
-      _reporterMessageController.clear();
+      widget.onDashboardDataChanged?.call();
       if (!mounted) return;
       _showMessage('Perubahan penanganan berhasil disimpan.');
       await _loadDetail();
@@ -257,6 +271,20 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
     });
   }
 
+  void _markAccessUnavailable() {
+    if (!mounted || _accessUnavailable) return;
+    _loadVersion++;
+    _evidenceVersion++;
+    setState(() {
+      _accessUnavailable = true;
+      _report = null;
+      _isLoading = false;
+      _errorMessage =
+          'Laporan ini sudah tidak tersedia untuk akun Anda. '
+          'Silakan kembali ke daftar laporan.';
+    });
+  }
+
   Map<String, dynamic> _decodeResponse(String body) {
     final decoded = jsonDecode(body);
     if (decoded is! Map) {
@@ -313,7 +341,37 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _DetailHeader(onBack: () => Navigator.of(context).maybePop()),
+            _DetailHeader(
+              unreadCountListenable: widget.unreadCountListenable,
+              onBack: () => Navigator.of(context).maybePop(),
+              onNotifications: () {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NotificationsScreen(
+                      user: widget.user,
+                      onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                      onOpenReport: (reportId) async {
+                        await Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            settings: const RouteSettings(
+                              name: '/petugas/laporan/detail',
+                            ),
+                            builder: (_) => ReportDetailScreen(
+                              user: widget.user,
+                              reportId: reportId,
+                              unreadCountListenable: widget.unreadCountListenable,
+                              onRefreshUnreadCount: widget.onRefreshUnreadCount,
+                              onDashboardDataChanged:
+                                  widget.onDashboardDataChanged,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
             Expanded(
               child: _isLoading && report == null
                   ? const Center(
@@ -322,7 +380,10 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                       ),
                     )
                   : _errorMessage != null && report == null
-                  ? _DetailError(message: _errorMessage!, onRetry: _loadDetail)
+                  ? _DetailError(
+                      message: _errorMessage!,
+                      onRetry: _accessUnavailable ? null : _loadDetail,
+                    )
                   : report == null
                   ? const SizedBox.shrink()
                   : RefreshIndicator(
@@ -346,20 +407,6 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                           const SizedBox(height: 14),
                           _HistorySection(history: report.riwayatStatus),
                           const SizedBox(height: 14),
-                          _NoteCard(
-                            title: 'Catatan internal Petugas',
-                            icon: Icons.lock_outline,
-                            content: report.catatanPetugas,
-                            emptyText: 'Belum ada catatan internal.',
-                          ),
-                          const SizedBox(height: 14),
-                          _NoteCard(
-                            title: 'Pesan untuk Pelapor',
-                            icon: Icons.mark_chat_unread_outlined,
-                            content: report.pesanPelapor,
-                            emptyText: 'Belum ada pesan untuk Pelapor.',
-                          ),
-                          const SizedBox(height: 14),
                           _ChatButtonCard(
                             report: report,
                             user: widget.user,
@@ -367,12 +414,8 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                           if (report.statusPenanganan != 'Selesai') ...[
                             const SizedBox(height: 14),
                             _HandlingForm(
-                              internalNoteController: _internalNoteController,
-                              reporterMessageController:
-                                  _reporterMessageController,
                               isSaving: _isSaving,
                               status: report.statusPenanganan,
-                              onSave: () => _saveHandling(),
                               onStart: () =>
                                   _saveHandling(targetStatus: 'Diproses'),
                               onComplete: _confirmCompletion,
@@ -400,6 +443,9 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       MaterialPageRoute<void>(
         builder: (_) => AccountScreen(
           user: widget.user,
+          unreadCountListenable: widget.unreadCountListenable,
+          onRefreshUnreadCount: widget.onRefreshUnreadCount,
+          onDashboardDataChanged: widget.onDashboardDataChanged,
           onDashboard: () =>
               Navigator.of(context).popUntil((route) => route.isFirst),
           onReports: () => Navigator.of(context).popUntil(
@@ -410,65 +456,151 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       ),
     );
   }
+
 }
 
 class _DetailHeader extends StatelessWidget {
-  const _DetailHeader({required this.onBack});
+  const _DetailHeader({
+    required this.unreadCountListenable,
+    required this.onBack,
+    required this.onNotifications,
+  });
 
+  final ValueListenable<int?> unreadCountListenable;
   final VoidCallback onBack;
+  final VoidCallback onNotifications;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(10, 14, 22, 20),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFFF719B), Color(0xFFFF3F78)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return ClipPath(
+      clipper: _DetailHeaderWaveClipper(),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFFFF719B),
+              Color(0xFFE0245E),
+            ],
+          ),
         ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(26)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: onBack,
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-            tooltip: 'Kembali',
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'SAPA · PETUGAS',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: Colors.white.withAlpha(225),
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.6,
-                  ),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.16),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.24),
                 ),
-                Text(
-                  'Detail Laporan',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                  ),
+              ),
+              child: IconButton(
+                onPressed: onBack,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 44,
+                  height: 44,
                 ),
-              ],
+                icon: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+                tooltip: 'Kembali',
+              ),
             ),
-          ),
-          const Icon(
-            Icons.account_circle_outlined,
-            color: Colors.white,
-            size: 30,
-          ),
-        ],
+            const SizedBox(width: 10),
+            Container(
+              width: 42,
+              height: 42,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Image.asset(
+                'assets/images/logo.png',
+                fit: BoxFit.contain,
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'SAPA · PETUGAS',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  Text(
+                    'Detail Laporan',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            UnreadCountBell(
+              unreadCountListenable: unreadCountListenable,
+              onPressed: onNotifications,
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _DetailHeaderWaveClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final path = Path();
+    path.lineTo(0, size.height - 16);
+    path.quadraticBezierTo(
+      size.width * 0.25,
+      size.height + 4,
+      size.width * 0.5,
+      size.height - 10,
+    );
+    path.quadraticBezierTo(
+      size.width * 0.75,
+      size.height - 24,
+      size.width,
+      size.height - 10,
+    );
+    path.lineTo(size.width, 0);
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(CustomClipper<Path> oldClipper) => false;
 }
 
 class _ReportInformation extends StatelessWidget {
@@ -504,7 +636,7 @@ class _ReportInformation extends StatelessWidget {
           _DetailField(label: 'Kategori', value: report.kategori),
           _DetailField(
             label: 'Tanggal kejadian',
-            value: _formatDateTime(report.tanggalKejadian),
+            value: _formatDate(report.tanggalKejadian),
           ),
           _DetailField(label: 'Lokasi kejadian', value: report.lokasiKejadian),
           _DetailField(label: 'Pelapor sebagai', value: report.sebagai),
@@ -523,15 +655,11 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (backgroundColor, foregroundColor) = switch (status) {
-      'Sedang Diproses' => (
-        AppTheme.badgeYellowBackground,
-        AppTheme.badgeYellowText,
-      ),
-      'Diproses' => (AppTheme.badgeBlueBackground, AppTheme.badgeBlueText),
-      'Selesai' => (AppTheme.badgeGreenBackground, AppTheme.badgeGreenText),
+      'Sedang Diproses' => (const Color(0xFFEFF6FF), const Color(0xFF2563EB)),
+      'Diproses' => (const Color(0xFFEEF2FF), const Color(0xFF4F46E5)),
+      'Selesai' => (const Color(0xFFECFDF5), const Color(0xFF059669)),
       _ => (AppTheme.background, AppTheme.textGrey),
     };
-    final label = status == 'Sedang Diproses' ? 'Menunggu' : status;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -540,7 +668,7 @@ class _StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
-        label,
+        status,
         style: Theme.of(context).textTheme.labelSmall
             ?.copyWith(color: foregroundColor, fontWeight: FontWeight.w700),
       ),
@@ -799,54 +927,16 @@ class _HistorySection extends StatelessWidget {
   }
 }
 
-class _NoteCard extends StatelessWidget {
-  const _NoteCard({
-    required this.title,
-    required this.icon,
-    required this.content,
-    required this.emptyText,
-  });
-
-  final String title;
-  final IconData icon;
-  final String? content;
-  final String emptyText;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = content?.trim();
-    return _SectionCard(
-      title: title,
-      leading: Icon(icon, size: 19, color: AppTheme.primaryPink),
-      child: Text(
-        text == null || text.isEmpty ? emptyText : text,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: text == null || text.isEmpty
-              ? AppTheme.textGrey
-              : AppTheme.textDark,
-          height: 1.5,
-        ),
-      ),
-    );
-  }
-}
-
 class _HandlingForm extends StatelessWidget {
   const _HandlingForm({
-    required this.internalNoteController,
-    required this.reporterMessageController,
     required this.isSaving,
     required this.status,
-    required this.onSave,
     required this.onStart,
     required this.onComplete,
   });
 
-  final TextEditingController internalNoteController;
-  final TextEditingController reporterMessageController;
   final bool isSaving;
   final String status;
-  final VoidCallback onSave;
   final VoidCallback onStart;
   final VoidCallback onComplete;
 
@@ -860,58 +950,6 @@ class _HandlingForm extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Catatan internal Petugas',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: AppTheme.textDark,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 7),
-          TextField(
-            controller: internalNoteController,
-            enabled: !isSaving,
-            maxLength: 5000,
-            maxLines: 4,
-            decoration: _textDecoration(
-              hintText: 'Catatan ini hanya terlihat oleh Petugas.',
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Pesan untuk Pelapor',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: AppTheme.textDark,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 7),
-          TextField(
-            controller: reporterMessageController,
-            enabled: !isSaving,
-            maxLength: 2000,
-            maxLines: 3,
-            decoration: _textDecoration(
-              hintText: 'Pesan ini akan disampaikan kepada Pelapor.',
-            ),
-          ),
-          const SizedBox(height: 4),
-          OutlinedButton.icon(
-            onPressed: isSaving ? null : onSave,
-            icon: isSaving
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.save_outlined),
-            label: Text(isSaving ? 'Menyimpan...' : 'Simpan catatan/pesan'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppTheme.primaryPink,
-              side: const BorderSide(color: AppTheme.primaryPink),
-              padding: const EdgeInsets.symmetric(vertical: 13),
-            ),
-          ),
           if (canStart || canComplete) ...[
             const SizedBox(height: 12),
             FilledButton.icon(
@@ -946,35 +984,13 @@ class _HandlingForm extends StatelessWidget {
       ),
     );
   }
-
-  static InputDecoration _textDecoration({required String hintText}) {
-    return InputDecoration(
-      hintText: hintText,
-      filled: true,
-      fillColor: Colors.white,
-      alignLabelWithHint: true,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppTheme.borderPink),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppTheme.borderPink),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppTheme.primaryPink, width: 1.5),
-      ),
-    );
-  }
 }
 
 class _SectionCard extends StatelessWidget {
-  const _SectionCard({required this.child, this.title, this.leading});
+  const _SectionCard({required this.child, this.title});
 
   final Widget child;
   final String? title;
-  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -992,7 +1008,6 @@ class _SectionCard extends StatelessWidget {
           if (title != null) ...[
             Row(
               children: [
-                if (leading != null) ...[leading!, const SizedBox(width: 8)],
                 Expanded(
                   child: Text(
                     title!,
@@ -1017,7 +1032,7 @@ class _DetailError extends StatelessWidget {
   const _DetailError({required this.message, required this.onRetry});
 
   final String message;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -1034,15 +1049,17 @@ class _DetailError extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(message, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Coba lagi'),
-              style: FilledButton.styleFrom(
-                backgroundColor: AppTheme.primaryPink,
+            if (onRetry != null) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Coba lagi'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.primaryPink,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -1078,11 +1095,24 @@ String? _formatDateTime(String? value) {
   if (value == null || value.isEmpty) return null;
   final parsed = DateTime.tryParse(value);
   if (parsed == null) return value;
-  final day = parsed.day.toString().padLeft(2, '0');
-  final month = parsed.month.toString().padLeft(2, '0');
-  final hour = parsed.hour.toString().padLeft(2, '0');
-  final minute = parsed.minute.toString().padLeft(2, '0');
-  return '$day/$month/${parsed.year} $hour:$minute';
+  final local = parsed.toLocal();
+  final day = local.day.toString().padLeft(2, '0');
+  final month = local.month.toString().padLeft(2, '0');
+  final hour = local.hour.toString().padLeft(2, '0');
+  final minute = local.minute.toString().padLeft(2, '0');
+  return '$day/$month/${local.year} $hour:$minute';
+}
+
+String _formatDate(String? value) {
+  if (value == null || value.isEmpty) return '';
+  final parsed = DateTime.tryParse(value);
+  if (parsed == null) {
+    return value.contains('T') ? value.split('T').first : value;
+  }
+  final local = parsed.toLocal();
+  final day = local.day.toString().padLeft(2, '0');
+  final month = local.month.toString().padLeft(2, '0');
+  return '$day/$month/${local.year}';
 }
 
 String _displayValue(Object? value, String fallback) {

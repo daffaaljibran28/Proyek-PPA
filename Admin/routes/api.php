@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\ForgotPasswordController;
+use App\Http\Controllers\Api\EmailVerificationController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\MobileApiController;
@@ -21,6 +22,10 @@ Route::post('/forgot-password/send-otp', [ForgotPasswordController::class, 'send
     ->middleware('throttle:3,1');
 Route::post('/forgot-password/verify-otp', [ForgotPasswordController::class, 'verifyOtp']);
 Route::post('/forgot-password/reset', [ForgotPasswordController::class, 'resetPassword']);
+Route::post('/email-verification/verify-otp', [EmailVerificationController::class, 'verifyOtp'])
+    ->middleware('throttle:10,1');
+Route::post('/email-verification/resend-otp', [EmailVerificationController::class, 'resendOtp'])
+    ->middleware('throttle:3,1');
 
 Route::get('/informasi', [MobileApiController::class, 'informations']);
 Route::get('/informasi/{id}/gambar', [MobileApiController::class, 'informationImage'])
@@ -48,6 +53,10 @@ Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function 
             ->whereNumber('id')
             ->whereNumber('index');
 
+        Route::get('/notifikasi', [MobileApiController::class, 'databaseNotifications']);
+        Route::get('/notifikasi/unread-count', [MobileApiController::class, 'mobileUnreadNotificationCount']);
+        Route::patch('/notifikasi/{notificationId}/read', [MobileApiController::class, 'markMobileNotificationAsRead'])
+            ->whereUuid('notificationId');
         Route::get('/notifikasi/{userId}', [MobileApiController::class, 'notifications'])->whereNumber('userId');
         Route::delete('/notifikasi/{userId}/{reportId}', [MobileApiController::class, 'dismissNotification'])
             ->whereNumber('userId')
@@ -60,8 +69,13 @@ Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function 
     Route::prefix('petugas')
         ->middleware(EnsureApiRole::class.':petugas')
         ->group(function () {
+            Route::put('/password', [PetugasApiController::class, 'updatePassword']);
             Route::get('/dashboard', [PetugasApiController::class, 'dashboard']);
             Route::get('/laporan', [PetugasApiController::class, 'reports']);
+            Route::get('/notifikasi/unread-count', [PetugasApiController::class, 'unreadNotificationCount']);
+            Route::get('/notifikasi', [PetugasApiController::class, 'notifications']);
+            Route::patch('/notifikasi/{notificationId}/read', [PetugasApiController::class, 'markNotificationAsRead'])
+                ->whereUuid('notificationId');
             Route::get('/laporan/{id}', [PetugasApiController::class, 'showReport'])->whereNumber('id');
             Route::get('/laporan/{id}/bukti/{index}', [PetugasApiController::class, 'evidence'])
                 ->whereNumber('id')

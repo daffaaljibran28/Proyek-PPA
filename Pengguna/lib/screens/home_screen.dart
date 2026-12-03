@@ -20,11 +20,18 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   Map<String, dynamic>? _laporanTerakhir;
   bool _isLoading = true;
+  final ValueNotifier<int> _notificationRefreshSignal = ValueNotifier(0);
 
   @override
   void initState() {
     super.initState();
     _ambilData();
+  }
+
+  @override
+  void dispose() {
+    _notificationRefreshSignal.dispose();
+    super.dispose();
   }
 
   String _formatTanggal(dynamic raw) {
@@ -75,6 +82,11 @@ class _HomePageState extends State<HomePage> {
       _laporanTerakhir = null;
       _isLoading = false;
     });
+  }
+
+  Future<void> _refreshDashboard() async {
+    _notificationRefreshSignal.value++;
+    await _ambilData();
   }
 
   Future<void> _hubungiWhatsAppDarurat() async {
@@ -194,7 +206,7 @@ class _HomePageState extends State<HomePage> {
       context,
       MaterialPageRoute(builder: (_) => const Form1Page()),
     );
-    if (hasil == true) _ambilData();
+    if (hasil == true) _refreshDashboard();
   }
 
   @override
@@ -208,7 +220,10 @@ class _HomePageState extends State<HomePage> {
 
     return BaseLayout(
       showBackButton: false,
+      notificationRefreshSignal: _notificationRefreshSignal,
+      onPullToRefresh: _refreshDashboard,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         children: [
           // Kartu Sambutan
@@ -370,7 +385,7 @@ class _HomePageState extends State<HomePage> {
               IconButton(
                   icon: const Icon(Icons.refresh,
                       size: 20, color: AppTheme.primaryPink),
-                  onPressed: _ambilData),
+                  onPressed: _refreshDashboard),
             ],
           ),
           const SizedBox(height: 10),

@@ -3,28 +3,84 @@
 namespace App\Http\Controllers;
 
 use App\Models\Laporan;
+use App\Notifications\MobileReportNotification;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class PetugasApiController extends Controller
 {
+    private const ASSIGNMENT_NOTIFICATION_EVENTS = [
+        'initial_assignment',
+    ];
+
     private const ACTIVE_STATUSES = ['Sedang Diproses', 'Diproses'];
 
     private const VISIBLE_STATUSES = ['Sedang Diproses', 'Diproses', 'Selesai'];
 
+    public function updatePassword(Request $request)
+    {
+        $validated = $request->validate([
+            'password_lama' => ['required', 'string'],
+            'password_baru' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        $petugas = $request->user();
+        if (! Hash::check($validated['password_lama'], $petugas->password)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Password lama tidak sesuai.',
+            ], 422);
+        }
+
+        $petugas->password = Hash::make($validated['password_baru']);
+        $petugas->save();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Password berhasil diubah.',
+        ]);
+    }
+
     public function dashboard(Request $request)
     {
-        $jumlahTugas = Laporan::where('assigned_petugas_id', $request->user()->id)
+        $petugasId = (int) $request->user()->id;
+        $jumlahTugas = Laporan::where('assigned_petugas_id', $petugasId)
             ->whereIn('status_penanganan', self::ACTIVE_STATUSES)
             ->count();
+
+        $laporanTerakhir = DB::table('masa_penugasan_petugas as masa')
+            ->join('laporan', 'laporan.id_laporan', '=', 'masa.laporan_id')
+            ->where('masa.petugas_id', $petugasId)
+            ->whereNotNull('masa.waktu_aktivitas_terakhir')
+            ->orderByDesc('masa.waktu_aktivitas_terakhir')
+            ->orderByDesc('masa.id')
+            ->select([
+                'laporan.id_laporan',
+                'laporan.nomor_laporan',
+                'laporan.kategori',
+                'laporan.assigned_petugas_id',
+            ])
+            ->selectRaw(
+                'CASE WHEN laporan.assigned_petugas_id = ? AND laporan.status_penanganan IN (?, ?, ?) '
+                    .'THEN laporan.status_penanganan ELSE NULL END AS status_penanganan',
+                array_merge([$petugasId], self::VISIBLE_STATUSES)
+            )
+            ->first();
+
+        $laporanTerakhirData = $laporanTerakhir === null
+            ? null
+            : $this->lastHandledReportData($laporanTerakhir, $petugasId);
 
         return response()->json([
             'status' => 'success',
             'data' => [
                 'name' => $request->user()->name,
                 'jumlah_tugas' => $jumlahTugas,
+                'laporan_terakhir_ditangani' => $laporanTerakhirData,
             ],
         ]);
     }
@@ -33,28 +89,133 @@ class PetugasApiController extends Controller
     {
         $validated = $request->validate([
             'status' => ['sometimes', 'required', Rule::in(self::VISIBLE_STATUSES)],
+            'search' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'page' => ['sometimes', 'required', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'required', 'integer', 'min:1', 'max:50'],
         ]);
 
         $query = Laporan::where('assigned_petugas_id', $request->user()->id)
             ->whereIn('status_penanganan', self::VISIBLE_STATUSES)
-            ->latest();
+            ->orderByDesc('created_at')
+            ->orderByDesc('id_laporan');
 
         if (isset($validated['status'])) {
             $query->where('status_penanganan', $validated['status']);
         }
 
-        $reports = $query->get([
-            'id_laporan',
-            'nomor_laporan',
-            'kategori',
-            'tanggal_kejadian',
-            'lokasi_kejadian',
-            'status_penanganan',
-            'created_at',
-        ]);
-        $reports->each(static fn (Laporan $report) => $report->makeHidden(['bukti_lampiran', 'riwayat_status']));
+        $search = trim($validated['search'] ?? '');
+        if ($search !== '') {
+            $query->where(function ($searchQuery) use ($search): void {
+                $pattern = '%'.$search.'%';
+                $searchQuery
+                    ->where('nomor_laporan', 'like', $pattern)
+                    ->orWhere('kategori', 'like', $pattern)
+                    ->orWhere('lokasi_kejadian', 'like', $pattern);
+            });
+        }
 
-        return response()->json(['status' => 'success', 'data' => $reports]);
+        $reports = $query->paginate(
+            $validated['per_page'] ?? 15,
+            [
+                'id_laporan',
+                'nomor_laporan',
+                'kategori',
+                'tanggal_kejadian',
+                'lokasi_kejadian',
+                'status_penanganan',
+                'created_at',
+            ],
+            'page',
+            $validated['page'] ?? 1
+        );
+        $reports->getCollection()->each(
+            static fn (Laporan $report) => $report->makeHidden(['bukti_lampiran', 'riwayat_status'])
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $reports->items(),
+            'pagination' => [
+                'current_page' => $reports->currentPage(),
+                'per_page' => $reports->perPage(),
+                'last_page' => $reports->lastPage(),
+                'total' => $reports->total(),
+                'has_more' => $reports->hasMorePages(),
+            ],
+        ]);
+    }
+
+    public function notifications(Request $request)
+    {
+        $validated = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $notifications = $this->assignmentNotifications($request)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate(15, ['id', 'data', 'read_at', 'created_at'], 'page', $validated['page'] ?? null);
+
+        $data = $notifications->getCollection()
+            ->map(static function ($notification): array {
+                $payload = $notification->data;
+
+                return [
+                    'id' => $notification->id,
+                    'event' => $payload['event'],
+                    'report_id' => $payload['report_id'] ?? null,
+                    'report_number' => $payload['report_number'] ?? null,
+                    'assigned_at' => $payload['assigned_at'] ?? null,
+                    'read_at' => $notification->read_at?->toIso8601String(),
+                    'created_at' => $notification->created_at?->toIso8601String(),
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $data,
+            'pagination' => [
+                'current_page' => $notifications->currentPage(),
+                'per_page' => $notifications->perPage(),
+                'last_page' => $notifications->lastPage(),
+                'total' => $notifications->total(),
+                'has_more' => $notifications->hasMorePages(),
+            ],
+        ]);
+    }
+
+    public function unreadNotificationCount(Request $request)
+    {
+        $count = $this->assignmentNotifications($request)
+            ->whereNull('read_at')
+            ->count();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'unread_count' => $count,
+            ],
+        ]);
+    }
+
+    public function markNotificationAsRead(Request $request, string $notificationId)
+    {
+        $notification = $this->assignmentNotifications($request)
+            ->whereKey($notificationId)
+            ->firstOrFail();
+
+        if ($notification->read_at === null) {
+            $notification->markAsRead();
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => [
+                'id' => $notification->id,
+                'read_at' => $notification->read_at?->toIso8601String(),
+            ],
+        ]);
     }
 
     public function showReport(Request $request, int $id)
@@ -70,7 +231,10 @@ class PetugasApiController extends Controller
     public function evidence(Request $request, int $id, int $index)
     {
         $report = $this->assignedReport($request, $id);
-        $files = $report->evidenceFiles()->pluck('path')->all();
+        $files = array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) $report->bukti_lampiran)
+        )));
         $path = $files[$index] ?? abort(404);
         $segments = explode('/', $path);
 
@@ -118,26 +282,13 @@ class PetugasApiController extends Controller
     public function updateHandling(Request $request, int $id)
     {
         $validated = $request->validate([
-            'status_penanganan' => ['sometimes', 'required', Rule::in(['Diproses', 'Selesai'])],
-            'catatan_petugas' => ['sometimes', 'nullable', 'string', 'max:5000'],
-            'pesan_pelapor' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'status_penanganan' => ['required', Rule::in(['Diproses', 'Selesai'])],
         ]);
-
-        $catatan = trim((string) ($validated['catatan_petugas'] ?? ''));
-        $pesanPelapor = trim((string) ($validated['pesan_pelapor'] ?? ''));
-        $ubahStatus = array_key_exists('status_penanganan', $validated);
-
-        if (! $ubahStatus && $catatan === '' && $pesanPelapor === '') {
-            abort(422, 'Isi perubahan status, catatan internal, atau pesan untuk pelapor.');
-        }
 
         $report = DB::transaction(function () use (
             $request,
             $id,
-            $validated,
-            $catatan,
-            $pesanPelapor,
-            $ubahStatus
+            $validated
         ): Laporan {
             $report = $this->assignedReport($request, $id, lockForUpdate: true);
 
@@ -145,44 +296,67 @@ class PetugasApiController extends Controller
                 abort(422, 'Laporan ini tidak lagi dapat diperbarui.');
             }
 
-            if ($ubahStatus) {
-                $statusTujuan = $validated['status_penanganan'];
-                $transisiDiizinkan = match ($report->status_penanganan) {
-                    'Sedang Diproses' => $statusTujuan === 'Diproses',
-                    'Diproses' => $statusTujuan === 'Selesai',
-                    default => false,
-                };
+            $statusTujuan = $validated['status_penanganan'];
+            $transisiDiizinkan = match ($report->status_penanganan) {
+                'Sedang Diproses' => $statusTujuan === 'Diproses',
+                'Diproses' => $statusTujuan === 'Selesai',
+                default => false,
+            };
 
-                abort_unless($transisiDiizinkan, 422, 'Transisi status laporan tidak diizinkan.');
-                $report->status_penanganan = $statusTujuan;
+            abort_unless($transisiDiizinkan, 422, 'Transisi status laporan tidak diizinkan.');
+            $report->status_penanganan = $statusTujuan;
+
+            $riwayat = $report->riwayat_status ?? [];
+            $riwayat[] = [
+                'status' => $report->status_penanganan,
+                'pesan' => null,
+                'pada' => now()->toIso8601String(),
+                'oleh' => 'Petugas',
+            ];
+            $report->riwayat_status = $riwayat;
+            $report->notifikasi_dihapus = false;
+
+            if (! $report->save()) {
+                throw new \RuntimeException('Gagal menyimpan perubahan penanganan laporan.');
             }
+            MobileReportNotification::notifyStatusChangedForMobileReport($report);
 
-            if ($catatan !== '') {
-                $entriCatatan = '['.now()->toIso8601String().'] '
-                    .$request->user()->name.': '.$catatan;
-                $report->catatan_petugas = trim((string) $report->catatan_petugas) === ''
-                    ? $entriCatatan
-                    : rtrim((string) $report->catatan_petugas).PHP_EOL.PHP_EOL.$entriCatatan;
-            }
-
-            $riwayatBaru = null;
-            if ($ubahStatus || $pesanPelapor !== '') {
-                $riwayatBaru = [
-                    'status' => $report->status_penanganan,
-                    'pesan' => $pesanPelapor !== '' ? $pesanPelapor : null,
-                    'pada' => now()->toIso8601String(),
-                    'oleh' => 'Petugas',
+            $period = $this->findActiveAssignmentPeriodForHandling(
+                $report,
+                (int) $request->user()->id
+            );
+            if ($period !== null) {
+                $waktuAktivitas = now();
+                $periodUpdates = [
+                    'waktu_aktivitas_terakhir' => $waktuAktivitas,
+                    'updated_at' => $waktuAktivitas,
                 ];
-                $report->notifikasi_dihapus = false;
-            }
 
-            if ($pesanPelapor !== '') {
-                $report->pesan_pelapor = $pesanPelapor;
-            }
+                if ($statusTujuan === 'Diproses' && $period->waktu_mulai_penanganan === null) {
+                    $periodUpdates['waktu_mulai_penanganan'] = $waktuAktivitas;
+                }
 
-            $report->save();
-            if ($riwayatBaru !== null) {
-                $report->appendStatusHistory($riwayatBaru);
+                if ($statusTujuan === 'Selesai' && $period->waktu_akhir_penugasan === null) {
+                    $periodUpdates['waktu_akhir_penugasan'] = $waktuAktivitas;
+                }
+
+                $updated = DB::table('masa_penugasan_petugas')
+                    ->where('id', $period->id)
+                    ->where('laporan_id', $report->id_laporan)
+                    ->where('petugas_id', $request->user()->id)
+                    ->whereNull('waktu_akhir_penugasan')
+                    ->update($periodUpdates);
+
+                if ($updated !== 1
+                    && ! DB::table('masa_penugasan_petugas')
+                        ->where('id', $period->id)
+                        ->where('laporan_id', $report->id_laporan)
+                        ->where('petugas_id', $request->user()->id)
+                        ->whereNull('waktu_akhir_penugasan')
+                        ->where('waktu_aktivitas_terakhir', $waktuAktivitas)
+                        ->exists()) {
+                    throw new \RuntimeException('Gagal mencatat aktivitas terakhir Petugas.');
+                }
             }
 
             return $report->fresh();
@@ -207,6 +381,61 @@ class PetugasApiController extends Controller
         return $query->findOrFail($id);
     }
 
+    private function findActiveAssignmentPeriodForHandling(Laporan $report, int $petugasId): ?object
+    {
+        $periods = DB::table('masa_penugasan_petugas')
+            ->where('laporan_id', $report->id_laporan)
+            ->whereNull('waktu_akhir_penugasan')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->limit(2)
+            ->get();
+
+        if ($periods->count() > 1) {
+            throw new \RuntimeException('Laporan memiliki lebih dari satu masa penugasan aktif.');
+        }
+
+        $period = $periods->first();
+        if ($period === null) {
+            return null;
+        }
+
+        if ((int) $period->petugas_id !== $petugasId) {
+            throw new \RuntimeException('Masa penugasan aktif tidak sesuai dengan Petugas laporan.');
+        }
+
+        return $period;
+    }
+
+    private function lastHandledReportData(object $laporan, int $petugasId): array
+    {
+        $assignedPetugasId = $laporan->assigned_petugas_id === null
+            ? null
+            : (int) $laporan->assigned_petugas_id;
+        $dapatDiakses = $assignedPetugasId === $petugasId
+            && $laporan->status_penanganan !== null;
+
+        $data = [
+            'id_laporan' => $laporan->id_laporan,
+            'nomor_laporan' => $laporan->nomor_laporan,
+            'kategori' => $laporan->kategori,
+            'dapat_diakses' => $dapatDiakses,
+        ];
+
+        if ($dapatDiakses) {
+            $data['status_penanganan'] = $laporan->status_penanganan;
+        }
+
+        return $data;
+    }
+
+    private function assignmentNotifications(Request $request): MorphMany
+    {
+        return $request->user()
+            ->notifications()
+            ->whereIn('data->event', self::ASSIGNMENT_NOTIFICATION_EVENTS);
+    }
+
     private function petugasReport(Laporan $report): array
     {
         $report->setAttribute(
@@ -223,9 +452,11 @@ class PetugasApiController extends Controller
 
         return $report->makeHidden([
             'id_pengguna',
-            'catatan_admin',
             'assigned_petugas_id',
             'notification_read_events',
+            'catatan_admin',
+            'catatan_petugas',
+            'pesan_pelapor',
         ])->toArray();
     }
 }

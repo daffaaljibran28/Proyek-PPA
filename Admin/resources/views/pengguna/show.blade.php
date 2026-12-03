@@ -68,14 +68,20 @@
                         <tr>
                             <td class="py-4 px-4 font-bold text-rose-600 whitespace-nowrap">{{ $item->nomor_laporan }}</td>
                             <td class="py-4 px-4 font-semibold text-gray-800 whitespace-nowrap">{{ $item->kategori }}</td>
-                            <td class="py-4 px-4 text-gray-500 whitespace-nowrap">{{ optional($item->tanggal_kejadian)->format('d M Y') ?? '-' }}</td>
+                            <td class="py-4 px-4 text-gray-500 whitespace-nowrap">{{ optional($item->created_at)->format('d M Y') ?? '-' }}</td>
                             <td class="py-4 px-4 text-center whitespace-nowrap">
                                 @if($item->status_penanganan == 'Menunggu Verifikasi')
                                     <span class="inline-block bg-amber-50 text-amber-600 px-3 py-1 rounded-full font-bold">Menunggu Verifikasi</span>
-                                @elseif($item->status_penanganan == 'Sedang Diproses' || $item->status_penanganan == 'Diproses')
+                                @elseif($item->status_penanganan == 'Sedang Diproses')
                                     <span class="inline-block bg-blue-50 text-blue-600 px-3 py-1 rounded-full font-bold">Sedang Diproses</span>
-                                @else
+                                @elseif($item->status_penanganan == 'Diproses')
+                                    <span class="inline-block bg-indigo-50 text-indigo-600 px-3 py-1 rounded-full font-bold">Diproses</span>
+                                @elseif($item->status_penanganan == 'Selesai')
                                     <span class="inline-block bg-emerald-50 text-emerald-600 px-3 py-1 rounded-full font-bold">Selesai</span>
+                                @elseif($item->status_penanganan == 'Ditolak')
+                                    <span class="inline-block bg-rose-50 text-rose-600 px-3 py-1 rounded-full font-bold">Ditolak</span>
+                                @else
+                                    <span class="inline-block bg-gray-100 text-gray-600 px-3 py-1 rounded-full font-bold">{{ $item->status_penanganan ?? '-' }}</span>
                                 @endif
                             </td>
                             <td class="py-4 px-4 text-center whitespace-nowrap">

@@ -6,9 +6,19 @@
             </a>
             <h2 class="text-xl font-bold text-rose-600">Detail Laporan {{ $laporan->nomor_laporan }}</h2>
         </div>
-        <span class="bg-amber-50 text-amber-600 border border-amber-200 px-4 py-1.5 rounded-full text-xs font-bold">
-            {{ $laporan->status_penanganan }}
-        </span>
+        @if ($laporan->status_penanganan === 'Menunggu Verifikasi')
+            <span class="bg-amber-50 text-amber-600 border border-amber-200 px-4 py-1.5 rounded-full text-xs font-bold">Menunggu Verifikasi</span>
+        @elseif ($laporan->status_penanganan === 'Sedang Diproses')
+            <span class="bg-blue-50 text-blue-600 border border-blue-200 px-4 py-1.5 rounded-full text-xs font-bold">Sedang Diproses</span>
+        @elseif ($laporan->status_penanganan === 'Diproses')
+            <span class="bg-indigo-50 text-indigo-600 border border-indigo-200 px-4 py-1.5 rounded-full text-xs font-bold">Diproses</span>
+        @elseif ($laporan->status_penanganan === 'Selesai')
+            <span class="bg-emerald-50 text-emerald-600 border border-emerald-200 px-4 py-1.5 rounded-full text-xs font-bold">Selesai</span>
+        @elseif ($laporan->status_penanganan === 'Ditolak')
+            <span class="bg-rose-50 text-rose-600 border border-rose-200 px-4 py-1.5 rounded-full text-xs font-bold">Ditolak</span>
+        @else
+            <span class="bg-gray-100 text-gray-600 border border-gray-200 px-4 py-1.5 rounded-full text-xs font-bold">{{ $laporan->status_penanganan }}</span>
+        @endif
     </div>
 
     @if(session('success'))
@@ -157,9 +167,55 @@
                         Petugas:
                         <strong>{{ $laporan->petugas?->name ?? '-' }}</strong>
                     </p>
+                    <p class="mt-1 text-sm leading-6 text-gray-600">
+                        ID Card:
+                        <strong>{{ filled(trim((string) $laporan->petugas?->no_id_card)) ? $laporan->petugas->no_id_card : '-' }}</strong>
+                    </p>
                     <p class="mt-3 text-xs text-gray-500">Perubahan status menjadi Diproses atau Selesai dilakukan oleh Petugas.</p>
                 @endif
+
+                <div class="mt-6 border-t border-gray-100 pt-4">
+                    <h4 class="mb-3 text-sm font-bold text-rose-600">Riwayat Masa Penugasan Petugas</h4>
+                    @forelse ($masaPenugasan as $periode)
+                        <div class="{{ $loop->first ? '' : 'mt-3 ' }}rounded-xl border border-gray-100 bg-gray-50 p-3">
+                            @if (
+                                $laporan->status_penanganan === 'Selesai'
+                                || ! in_array($laporan->status_penanganan, ['Sedang Diproses', 'Diproses'], true)
+                                || ($laporan->status_penanganan === 'Sedang Diproses' && $laporan->assigned_petugas_id === null)
+                            )
+                                <p class="text-sm font-semibold text-gray-800">{{ $periode->petugas_name }}</p>
+                                <p class="mt-1 text-xs text-gray-600">
+                                    ID Card:
+                                    <span class="font-medium text-gray-700">{{ filled(trim((string) $periode->petugas_no_id_card)) ? $periode->petugas_no_id_card : '-' }}</span>
+                                </p>
+                            @endif
+                            <dl class="mt-2 space-y-1 text-xs">
+                                <div class="flex justify-between gap-3">
+                                    <dt class="text-gray-500">Mulai penugasan</dt>
+                                    <dd class="text-right font-medium text-gray-700">
+                                        {{ $periode->waktu_mulai_penugasan ? \Illuminate\Support\Carbon::parse($periode->waktu_mulai_penugasan)->format('d M Y, H:i') : 'Belum tercatat' }}
+                                    </dd>
+                                </div>
+                                <div class="flex justify-between gap-3">
+                                    <dt class="text-gray-500">Mulai penanganan</dt>
+                                    <dd class="text-right font-medium text-gray-700">
+                                        {{ $periode->waktu_mulai_penanganan ? \Illuminate\Support\Carbon::parse($periode->waktu_mulai_penanganan)->format('d M Y, H:i') : 'Belum tercatat' }}
+                                    </dd>
+                                </div>
+                                <div class="flex justify-between gap-3">
+                                    <dt class="text-gray-500">Akhir penugasan</dt>
+                                    <dd class="text-right font-medium text-gray-700">
+                                        {{ $periode->waktu_akhir_penugasan ? \Illuminate\Support\Carbon::parse($periode->waktu_akhir_penugasan)->format('d M Y, H:i') : 'Belum tercatat' }}
+                                    </dd>
+                                </div>
+                            </dl>
+                        </div>
+                    @empty
+                        <p class="text-xs italic text-gray-500">Belum ada riwayat masa penugasan yang tercatat.</p>
+                    @endforelse
+                </div>
             </div>
+
         </div>
     </div>
 </x-app-layout>

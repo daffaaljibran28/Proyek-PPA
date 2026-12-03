@@ -21,7 +21,6 @@
             <option value="KDRT" {{ request('kategori') == 'KDRT' || str_contains(request('kategori'), 'Rumah Tangga') ? 'selected' : '' }}>KDRT (Rumah Tangga)</option>
             <option value="Kekerasan terhadap Anak" {{ str_contains(request('kategori'), 'Anak') ? 'selected' : '' }}>Kekerasan Anak</option>
             <option value="Seksual" {{ str_contains(request('kategori'), 'Seksual') ? 'selected' : '' }}>Pelecehan / Kekerasan Seksual</option>
-            <option value="Perundungan" {{ str_contains(request('kategori'), 'Perundungan') || str_contains(request('kategori'), 'Bullying') ? 'selected' : '' }}>Perundungan (Bullying)</option>
         </select>
 
         <select name="status" onchange="this.form.submit()" class="bg-white border border-rose-100 text-xs rounded-xl p-2.5 text-gray-600">
@@ -80,7 +79,7 @@
                                 -
                             @endif
                         </td>
-                        <td class="py-4 px-2 md:px-3 text-gray-500">{{ optional($item->tanggal_kejadian)->format('d M Y') ?? '-' }}</td>
+                        <td class="py-4 px-2 md:px-3 text-gray-500">{{ optional($item->created_at)->format('d M Y') ?? '-' }}</td>
                         <td class="py-4 px-2 md:px-3 text-center">
                             @if($item->status_penanganan == 'Menunggu Verifikasi')
                                 <span class="inline-flex max-w-full justify-center rounded-full bg-amber-50 px-2 md:px-3 py-1 text-center font-bold text-amber-600">Menunggu Verifikasi</span>

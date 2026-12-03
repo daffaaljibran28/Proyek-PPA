@@ -8,6 +8,7 @@ use App\Services\Chat\ChatService;
 use App\Services\Firebase\FirebaseConfig;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -324,22 +325,38 @@ class ChatTest extends TestCase
             ->assertJsonPath('data.0.message', 'Halo Petugas, ini pesan uji.');
     }
 
-    public function test_petugas_cannot_access_chat_if_report_is_still_waiting_verification(): void
+    public function test_chat_is_available_only_for_allowed_report_statuses(): void
     {
-        $waitingReport = Laporan::create([
-            'nomor_laporan' => 'LAP-20261120-WAITING',
-            'id_pengguna' => $this->pengguna->id,
-            'kategori' => 'Kekerasan',
-            'status_penanganan' => 'Menunggu Verifikasi',
-            'assigned_petugas_id' => $this->petugas->id,
-        ]);
-
+        $penggunaToken = $this->pengguna->createToken('pengguna-token')->plainTextToken;
         $petugasToken = $this->petugas->createToken('petugas-token')->plainTextToken;
 
-        // Petugas hanya boleh mengakses status: 'Sedang Diproses', 'Diproses', 'Selesai'
-        $this->withToken($petugasToken)
-            ->getJson("/api/chat/laporan/{$waitingReport->id_laporan}")
-            ->assertNotFound();
+        foreach (['Sedang Diproses', 'Diproses', 'Selesai'] as $status) {
+            $this->laporan->update(['status_penanganan' => $status]);
+
+            $this->resetAuthGuard();
+            $this->withToken($penggunaToken)
+                ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+                ->assertOk();
+
+            $this->resetAuthGuard();
+            $this->withToken($petugasToken)
+                ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+                ->assertOk();
+        }
+
+        foreach (['Menunggu Verifikasi', 'Ditolak'] as $status) {
+            $this->laporan->update(['status_penanganan' => $status]);
+
+            $this->resetAuthGuard();
+            $this->withToken($penggunaToken)
+                ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+                ->assertForbidden();
+
+            $this->resetAuthGuard();
+            $this->withToken($petugasToken)
+                ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
+                ->assertNotFound();
+        }
     }
 
     public function test_web_pelapor_can_access_chat_endpoints(): void
@@ -363,7 +380,19 @@ class ChatTest extends TestCase
             ->get("/laporan/{$this->laporan->id_laporan}")
             ->assertOk()
             ->assertDontSee('Ruang Chat Laporan')
-            ->assertDontSee('Buka Chat Petugas');
+            ->assertDontSee('Buka Chat Petugas')
+            ->assertDontSee('Catatan internal Admin')
+            ->assertDontSee('Catatan internal Petugas');
+    }
+
+    public function test_web_pelapor_is_redirected_for_disallowed_report_status(): void
+    {
+        $this->laporan->update(['status_penanganan' => 'Menunggu Verifikasi']);
+
+        $this->actingAs($this->pengguna)
+            ->get("/pelapor/pengaduan/{$this->laporan->id_laporan}/chat")
+            ->assertRedirect(route('pelapor.laporan.show', $this->laporan->id_laporan))
+            ->assertSessionHas('error_chat');
     }
 
     public function test_pelapor_detail_laporan_contains_chat_button(): void
@@ -385,11 +414,12 @@ class ChatTest extends TestCase
             ->postJson("/laporan/{$this->laporan->id_laporan}/chat/sesi")
             ->assertNotFound();
 
-        $this->actingAs($this->admin)
+        $adminToken = $this->admin->createToken('admin-token')->plainTextToken;
+        $this->withToken($adminToken)
             ->getJson("/api/chat/laporan/{$this->laporan->id_laporan}")
             ->assertNotFound();
 
-        $this->actingAs($this->admin)
+        $this->withToken($adminToken)
             ->postJson("/api/chat/laporan/{$this->laporan->id_laporan}/sesi")
             ->assertNotFound();
     }
@@ -465,5 +495,10 @@ class ChatTest extends TestCase
         $this->actingAs($this->petugas)
             ->postJson("/api/chat/laporan/{$rejectedReport->id_laporan}/sesi")
             ->assertNotFound();
+    }
+
+    private function resetAuthGuard(): void
+    {
+        Auth::forgetGuards();
     }
 }

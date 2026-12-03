@@ -19,8 +19,8 @@ class AdminDashboardTest extends TestCase
         $owner = $this->createUser('dashboard-owner@example.test');
         $date = now()->toDateString();
         $this->createReport($owner, 'Menunggu Verifikasi', Carbon::parse($date)->startOfDay());
-        $this->createReport($owner, 'Sedang Diproses', Carbon::parse($date)->setTime(12, 0));
-        $this->createReport($owner, 'Diproses', Carbon::parse($date)->endOfDay());
+        $sedangDiproses = $this->createReport($owner, 'Sedang Diproses', Carbon::parse($date)->setTime(12, 0));
+        $diproses = $this->createReport($owner, 'Diproses', Carbon::parse($date)->endOfDay());
         $this->createReport($owner, 'Selesai', Carbon::parse($date)->setTime(15, 0));
         $this->createReport($owner, 'Ditolak', Carbon::parse($date)->setTime(18, 0));
         $this->createReport($owner, 'Sedang Diproses', Carbon::parse($date)->subSecond());
@@ -40,10 +40,18 @@ class AdminDashboardTest extends TestCase
             ->assertViewHas('ditolak', 1)
             ->assertViewHas('laporanTerbaru', function ($laporanTerbaru) {
                 return $laporanTerbaru->count() === 5;
-            })
-            ->assertSee('Terverifikasi')
-            ->assertSee('Status database: Sedang Diproses')
-            ->assertSee('Diproses');
+            });
+
+        $dashboardHtml = $response->getContent();
+        $this->assertDashboardCard($dashboardHtml, 'Total Laporan', '5', 'Total laporan pada periode terpilih');
+        $this->assertDashboardCard($dashboardHtml, 'Menunggu Verifikasi', '1', 'Menunggu pemeriksaan Admin');
+        $this->assertDashboardCard($dashboardHtml, 'SEDANG DIPROSES', '1', 'Sudah diverifikasi dan ditugaskan kepada Petugas');
+        $this->assertDashboardCard($dashboardHtml, 'Diproses', '1', 'Sedang ditangani Petugas');
+        $this->assertDashboardCard($dashboardHtml, 'Selesai', '1', 'Penanganan laporan telah selesai');
+        $this->assertDashboardCard($dashboardHtml, 'Ditolak', '1', 'Laporan tidak dapat diproses');
+
+        $this->assertReportRowShowsStatus($dashboardHtml, $sedangDiproses->nomor_laporan, 'Sedang Diproses');
+        $this->assertReportRowShowsStatus($dashboardHtml, $diproses->nomor_laporan, 'Diproses');
     }
 
     public function test_dashboard_month_filter_counts_only_reports_created_in_that_month(): void
@@ -124,5 +132,68 @@ class AdminDashboardTest extends TestCase
             'created_at' => $createdAt,
             'updated_at' => $createdAt,
         ]);
+    }
+
+    private function assertReportRowShowsStatus(string $html, string $reportNumber, string $status): void
+    {
+        $matched = preg_match(
+            '~<tr\b[^>]*>(?:(?!<tr\b).)*'.preg_quote($reportNumber, '~').'(?:(?!<tr\b).)*</tr>~s',
+            $html,
+            $matches
+        );
+
+        $this->assertSame(1, $matched, 'Expected report row was not rendered.');
+        $statusCellMatched = preg_match(
+            '~<td\b[^>]*\btext-center\b[^>]*>(.*?)</td>~s',
+            $matches[0],
+            $statusCell
+        );
+
+        $this->assertSame(1, $statusCellMatched, 'Expected report status cell was not rendered.');
+        $statusText = trim(preg_replace('/\s+/', ' ', strip_tags($statusCell[1])));
+        $this->assertSame($status, $statusText);
+    }
+
+    private function assertDashboardCard(string $html, string $title, string $value, string $description): void
+    {
+        $document = new \DOMDocument();
+        $previousErrorSetting = libxml_use_internal_errors(true);
+        $loaded = $document->loadHTML($html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previousErrorSetting);
+        $this->assertTrue($loaded, 'Dashboard HTML could not be parsed.');
+
+        $escapedTitle = htmlspecialchars($title, ENT_QUOTES | ENT_XML1, 'UTF-8');
+        $xpath = new \DOMXPath($document);
+        $cards = $xpath->query(
+            '//div[contains(concat(" ", normalize-space(@class), " "), " bg-white ")'
+            .' and contains(concat(" ", normalize-space(@class), " "), " p-5 ")'
+            .' and .//span[contains(concat(" ", normalize-space(@class), " "), " tracking-wider ")'
+            .' and normalize-space(.) = "'.$escapedTitle.'"]]'
+        );
+
+        $this->assertNotFalse($cards, 'Dashboard card query could not be evaluated.');
+        $this->assertSame(1, $cards->length, "Expected exactly one dashboard card titled '{$title}'.");
+
+        $card = $cards->item(0);
+        $labels = $xpath->query(
+            './/span[contains(concat(" ", normalize-space(@class), " "), " tracking-wider ")'
+            .' and normalize-space(.) = "'.$escapedTitle.'"]',
+            $card
+        );
+        $this->assertNotFalse($labels, 'Dashboard card label query could not be evaluated.');
+        $this->assertSame(1, $labels->length, "Expected exactly one label for dashboard card '{$title}'.");
+        $labelText = trim(preg_replace('/\s+/', ' ', $labels->item(0)->textContent));
+        $this->assertSame($title, $labelText);
+
+        $headings = $card->getElementsByTagName('h2');
+        $this->assertSame(1, $headings->length, "Expected exactly one value for dashboard card '{$title}'.");
+        $valueText = trim(preg_replace('/\s+/', ' ', $headings->item(0)->textContent));
+        $this->assertSame($value, $valueText);
+
+        $descriptions = $card->getElementsByTagName('p');
+        $this->assertSame(1, $descriptions->length, "Expected exactly one description for dashboard card '{$title}'.");
+        $descriptionText = trim(preg_replace('/\s+/', ' ', $descriptions->item(0)->textContent));
+        $this->assertSame($description, $descriptionText);
     }
 }
